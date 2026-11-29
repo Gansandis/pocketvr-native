@@ -1273,6 +1273,9 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     private static final float HC_LO = 0.45f, HC_HI = 0.72f;
     private float handAlpha = 1f, handConfNow = 1f;
     /** speed with a dead zone: noise of the model while the hand rests must not become a guessed movement */
+    private static final int[] ART_PALM = {0, 5, 9, 13, 17};
+    private final float[] artV = new float[2], artV2 = new float[2];
+    public volatile boolean artic = true;       // v3.272: fingers look ahead by their speed relative to the palm
     private static float dz(float v) { float a = Math.abs(v) - 0.08f; return a <= 0f ? 0f : (v < 0f ? -a : a); }
     // ---- the wrist is held to the palm (v3.243): the model's wrist point and the move of the wrist that the follower guesses both wander on their own when the hand is waved;
     //      the wrist of a real hand does not wander away from the palm: it sits at a fixed place in the frame of the knuckles. That place is learnt slowly from the model's own answers,
@@ -1321,6 +1324,43 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         }
     }
 
+    // ---- v3.273: real numbers instead of guesses: once a second, how smooth the drawing was and how old the hand data was when it was shown ----
+    public volatile String perfDbg = "";
+    private long pfLastT = 0, pfWinT = 0;
+    private final float[] pfDt = new float[240], pfAge = new float[240];
+    private int pfN = 0, pfA = 0, pfNew = 0, pfSlow33 = 0, pfSlow50 = 0;
+    private void perfStep(long now, float[] r, boolean newAnswer) {
+        if (pfLastT > 0) {
+            float dt = now - pfLastT;
+            if (dt < 500f) {
+                if (pfN < pfDt.length) pfDt[pfN++] = dt;
+                if (dt > 33f) pfSlow33++;
+                if (dt > 50f) pfSlow50++;
+            }
+        }
+        pfLastT = now;
+        if (r[0] >= 1) {
+            if (newAnswer) pfNew++;
+            if (pfA < pfAge.length) pfAge[pfA++] = Math.max(0, now - handT);      // how old the picture the hand was found in is, at the moment it is shown (camera + model + waiting)
+        }
+        if (pfWinT == 0) pfWinT = now;
+        if (now - pfWinT >= 1000) {
+            float sec = (now - pfWinT) / 1000f;
+            float mx = 0f, p95 = 0f, am = 0f, ap = 0f, ax = 0f;
+            if (pfN > 0) {
+                float[] c = java.util.Arrays.copyOf(pfDt, pfN); java.util.Arrays.sort(c);
+                mx = c[pfN - 1]; p95 = c[Math.min(pfN - 1, (int) (pfN * 0.95f))];
+            }
+            if (pfA > 0) {
+                float[] c = java.util.Arrays.copyOf(pfAge, pfA); java.util.Arrays.sort(c);
+                for (float v : c) am += v;
+                am /= pfA; ap = c[Math.min(pfA - 1, (int) (pfA * 0.95f))]; ax = c[pfA - 1];
+            }
+            perfDbg = String.format(java.util.Locale.US, "วัด: เฟรม %.0f/วิ ห่างสุด %.0f p95 %.0f ms (>33ms %d, >50ms %d) | ข้อมูลมืออายุ เฉลี่ย %.0f p95 %.0f สูงสุด %.0f ms | โมเดลตอบ %.0f Hz", pfN / sec, mx, p95, pfSlow33, pfSlow50, am, ap, ax, pfNew / sec);
+            pfN = 0; pfA = 0; pfNew = 0; pfSlow33 = 0; pfSlow50 = 0; pfWinT = now;
+        }
+    }
+
     private void predictNow(long now) {
         float[] r = cam.result;
         if (r != lastRes) {
@@ -1343,6 +1383,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 java.util.Arrays.fill(vel, 0f);
             }
         }
+        try { perfStep(now, r, r != drawRes); } catch (Throwable ignored) { }
         if (disp.length != r.length) disp = new float[r.length];
         // how far the whole hand has moved since the picture the model answered about (seen by the camera-rate follower): the points are moved on by that,
         // so the hand is drawn where it is now, not where it was ~100 ms ago
@@ -1428,10 +1469,27 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         // so it sticks to the real hand; the pointer below looks ahead instead, to feel quick
         if (r[0] >= 1) {                                    // a hand that is not followed by the camera is drawn from its speed instead
             float dl = Math.max(0, Math.min(now - handT - 16, skel >= 2 ? 140 : 90)) / 1000f;       // drawn where the hand really is in the picture on screen: only a short, careful step on from the model's answer (a long guess made the outline float away from the hand)
+            // v3.272: a hand that IS followed by the camera moves as a whole at the camera rate, but a finger that curls or opens is still only known at the model's rate.
+            // So for those hands the fingers also look ahead by how fast they move RELATIVE to the palm (the palm's own speed is already handled by the follower), a short careful step.
+            float[] pvx = artV, pvy = artV2;
+            for (int hh = 0; hh < 2; hh++) {
+                float sx = 0f, sy = 0f; int o = 1 + hh * 63;
+                if (o + 62 < r.length) for (int k : ART_PALM) { sx += vel[o + k * 3]; sy += vel[o + k * 3 + 1]; }
+                pvx[hh] = sx / ART_PALM.length; pvy[hh] = sy / ART_PALM.length;
+            }
+            float dlA = Math.max(0, Math.min(now - handT - 16, 100)) / 1000f;
             for (int i = 1; i < r.length; i++) {
                 if ((i - 1) % 3 == 2) continue;
                 int hnd = (i - 1) / 63;
                 if (hnd >= 2 || !foh[hnd]) dispDraw[i] += dz(vel[i]) * dl * (skel >= 2 ? 0.95f : 0.7f);
+                else if (artic && skel >= 2) {
+                    int lm = ((i - 1) % 63) / 3, mm = (i - 1) % 3;
+                    if (lm >= 1 && lm != 5 && lm != 9 && lm != 13 && lm != 17) {          // the fingers and the thumb (not the wrist or the knuckle line)
+                        float rv = vel[i] - (mm == 0 ? pvx[hnd] : pvy[hnd]);
+                        float st = dz(rv) * dlA * 0.8f;
+                        dispDraw[i] += Math.max(-0.035f, Math.min(0.035f, st));
+                    }
+                }
             }
         }
         if (wristPin) { try { wristPinStep(r, now); } catch (Throwable ignored) { } }
