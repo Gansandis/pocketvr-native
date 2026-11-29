@@ -1038,16 +1038,18 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             "  float ins2 = smoothstep(0.40, 0.62, m);" +
             "  float glowin = ins2*pow(clamp((1.0 - mw)*2.0, 0.0, 1.0), 1.5);" +    // bright at the edge, fading inwards
             "  vec2 gd = vec2(s(1.,0.)-s(-1.,0.), s(0.,1.)-s(0.,-1.));" +      // which way the edge faces: a light from the upper right makes that side of the rim a little brighter
-            "  float lit = clamp(dot(-gd/(length(gd)+0.0001), vec2(0.5,0.6)), -1.0, 1.0)*0.5 + 0.5;" +
-            "  float rim = 0.75 + 0.25*lit;" +
-            "  float fill = ins2*mix(0.03, 0.008, Pn) + glowin*mix(0.60, 0.30, Pn)*rim;" +
-            "  float ln = (1.0 - smoothstep(0.03, mix(0.20, 0.18, Pn), abs(m-0.5)))*mix(0.35, 1.0, Pn)*rim;" +
-            "  float outer = 0.04*smoothstep(0.0, 0.5, mw)*(1.0 - smoothstep(0.30, 0.50, m));" +
+            "  float lit = clamp(dot(-gd/(length(gd)+0.0001), vec2(0.55,-0.55)), -1.0, 1.0)*0.5 + 0.5;" +   // v3.268: measured on the reference: light from the lower right (those edges shine, the left/top edges are dim)
+            "  float lk = 1.0 - smoothstep(0.03, 0.20, abs(m-0.5));" +
+            // back of the hand: the body is almost the same as what is behind it, only a glow just INSIDE the edge that fades inwards, no glow outside; palm: thin bright lines
+            "  float backA = ins2*0.015 + (glowin*0.10 + lk*0.14)*(0.45 + 0.55*lit) + pow(lit, 5.0)*(glowin*0.30 + lk*0.45);" +
+            "  float rimP = 0.75 + 0.25*lit;" +
+            "  float palmA = ins2*0.008 + glowin*0.30*rimP + (1.0 - smoothstep(0.03, 0.18, abs(m-0.5)))*rimP + 0.04*smoothstep(0.0, 0.5, mw)*(1.0 - smoothstep(0.30, 0.50, m));" +
+            "  float body = mix(backA, palmA, Pn);" +
             "  vec2 gb = texture2D(tex,uv).gb; float rimv = clamp(gb.x/max(gb.y,0.001), 0.0, 1.0);" +       // the tubes: bright where a finger's or the thumb's edge crosses the hand
-            "  float innr = rimv*rimv*gb.y*mix(0.45, 0.75, Pn)*ins2;" +
-            "  float a2 = max(max(max(fill, ln), max(outer, cp*ins2*0.30)), innr)*f2;" +
-            "  float lum = mix(0.85, 0.97, Pn);" +
-            "  float aD = ins2*0.30*(1.0 - Pn)*f2;" +                            // the back of the hand is a little DARKER than what is behind it (dark glass) with a bright rim; the palm stays clear
+            "  float innr = rimv*rimv*gb.y*mix(0.12, 0.75, Pn)*ins2;" +
+            "  float a2 = min(max(max(body, cp*ins2*0.30), innr)*f2, 1.0);" +
+            "  float lum = mix(0.88, 0.97, Pn);" +
+            "  float aD = 0.0;" +
             "  gl_FragColor = vec4(vec3(lum, lum+0.03, lum+0.05)*a2, a2 + aD)*ha; return;" +
             " }" +
             " if (gl > 0.5) {" +
@@ -1088,22 +1090,22 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 "float psd(){ float d=1e9; float sg=1.; for(int i=0;i<5;i++){ vec2 a=v[i]; vec2 b=v[i+1]; vec2 e=b-a; vec2 w=sp-a; float t=clamp(dot(w,e)/max(dot(e,e),1e-6),0.,1.); vec2 pq=w-e*t; d=min(d,dot(pq,pq)); bool c1=sp.y>=a.y; bool c2=sp.y<b.y; bool c3=e.x*w.y>e.y*w.x; if((c1&&c2&&c3)||(!c1&&!c2&&!c3)) sg=-sg; } return sg*sqrt(d); }\n" +
                 "void main(){\n" +
                 " float size=par.x, gr=par.y;\n" +
-                " float kf=0.045*size, kt=0.10*size;\n" +
-                " float fi0=(0.085*1.05+gr)*size, fi1=(0.085*1.05+gr)*size, fi2=(0.078*1.05+gr)*size, fi3=(0.068*1.05+gr)*size;\n" +
+                " float kf=0.075*size, kt=0.145*size;\n" +
+                " float fi0=(0.085*1.28+gr)*size, fi1=(0.085*1.28+gr)*size, fi2=(0.078*1.28+gr)*size, fi3=(0.068*1.28+gr)*size;\n" +
                 " float tip=0.035*size;\n" +
                 " vec2 t3=q[8]-q[7]; t3=q[8]+t3/max(length(t3),1e-3)*tip;\n" +
                 " vec2 t7=q[12]-q[11]; t7=q[12]+t7/max(length(t7),1e-3)*tip;\n" +
                 " vec2 t11=q[16]-q[15]; t11=q[16]+t11/max(length(t11),1e-3)*tip;\n" +
                 " vec2 t15=q[20]-q[19]; t15=q[20]+t15/max(length(t15),1e-3)*tip;\n" +
-                " float f0=min(min(cap(q[5],q[6],fi0,fi0*0.9067),cap(q[6],q[7],fi0*0.9067,fi0*0.8133)),cap(q[7],t3,fi0*0.8133,fi0*0.72));\n" +
-                " float f1=min(min(cap(q[9],q[10],fi1,fi1*0.9067),cap(q[10],q[11],fi1*0.9067,fi1*0.8133)),cap(q[11],t7,fi1*0.8133,fi1*0.72));\n" +
-                " float f2=min(min(cap(q[13],q[14],fi2,fi2*0.9067),cap(q[14],q[15],fi2*0.9067,fi2*0.8133)),cap(q[15],t11,fi2*0.8133,fi2*0.72));\n" +
-                " float f3=min(min(cap(q[17],q[18],fi3,fi3*0.9067),cap(q[18],q[19],fi3*0.9067,fi3*0.8133)),cap(q[19],t15,fi3*0.8133,fi3*0.72));\n" +
-                " float h0=(0.10*1.1+gr)*size, h1=(0.105*1.1+gr)*size, h2=(0.095*1.1+gr)*size, h3=(0.08*1.1+gr)*size;\n" +
+                " float f0=min(min(cap(q[5],q[6],fi0,fi0*0.9333),cap(q[6],q[7],fi0*0.9333,fi0*0.8667)),cap(q[7],t3,fi0*0.8667,fi0*0.80));\n" +
+                " float f1=min(min(cap(q[9],q[10],fi1,fi1*0.9333),cap(q[10],q[11],fi1*0.9333,fi1*0.8667)),cap(q[11],t7,fi1*0.8667,fi1*0.80));\n" +
+                " float f2=min(min(cap(q[13],q[14],fi2,fi2*0.9333),cap(q[14],q[15],fi2*0.9333,fi2*0.8667)),cap(q[15],t11,fi2*0.8667,fi2*0.80));\n" +
+                " float f3=min(min(cap(q[17],q[18],fi3,fi3*0.9333),cap(q[18],q[19],fi3*0.9333,fi3*0.8667)),cap(q[19],t15,fi3*0.8667,fi3*0.80));\n" +
+                " float h0=(0.10*1.3+gr)*size, h1=(0.105*1.3+gr)*size, h2=(0.095*1.196+gr)*size, h3=(0.08*1.196+gr)*size;\n" +
                 " vec2 t4=q[4]-q[3]; t4=q[4]+t4/max(length(t4),1e-3)*tip;\n" +
                 " float th=min(min(cap(q[1],q[2],h0,h1),cap(q[2],q[3],h1,h2)),cap(q[3],t4,h2,h3));\n" +
                 " vec2 V=q[17]-q[5]; float wk=length(V); V/=max(wk,1e-3);\n" +
-                " float rh=0.105*size, hw=0.10*wk;\n" +
+                " float rh=0.11*size, hw=0.11*wk;\n" +
                 " vec2 Wi=q[0]-V*hw, Wp=q[0]+V*hw, A=q[5]+V*0.02*size, B=q[17];\n" +
                 " vec2 Hm=(B+Wp)*0.5+V*0.035*size;\n" +
                 " v[0]=Wi; v[1]=A; v[2]=B; v[3]=Hm; v[4]=Wp; v[5]=Wi;\n" +
@@ -1113,10 +1115,10 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 " float fl=psd()-0.03*size;\n" +
                 " float d=smn(pal,fl,0.05*size);\n" +
                 " d=smn(d,f0,kf); d=smn(d,f1,kf); d=smn(d,f2,kf); d=smn(d,f3,kf);\n" +
-                " float then=cap(q[0],q[2],0.11*size*0.9,h1*0.95);\n" +
-                " float wr=0.08*size;\n" +
+                " float then=cap(q[0],q[2],0.10*size*0.9,h1*0.95);\n" +
+                " float wr=0.06*size;\n" +
                 " float web=min(cap(Q,q[5],wr,wr),cap(q[1],q[5],wr*0.9,wr*0.9));\n" +
-                " d=smn(d,then,kt); d=smn(d,th,kt); d=smn(d,web,kt);\n" +
+                " vec2 Uv=normalize(q[9]-q[0]); float wc=cap(q[0]+Uv*0.05*size,q[0]-Uv*0.35*size,0.13*size,0.13*size); d=smn(d,wc,kt); d=smn(d,then,kt); d=smn(d,th,kt); d=smn(d,web,kt);\n" +
                 " float cov=clamp(0.5-d/sf,0.,1.);\n" +
                 " gl_FragColor=vec4(cov);\n" +
                 "}\n");
@@ -2892,6 +2894,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 if (rot180) { hx = 1f - hx; hy = 1f - hy; }
                 X[k] = (hx * 2f - 1f) * hwS * camScale; Y[k] = (1f - hy * 2f) * hhS * camScale;
             }
+            if (skel == 6) retarget(X, Y);
             float size = (float) Math.hypot(X[9] - X[0], Y[9] - Y[0]);
             if (size < 1e-3f) continue;
             float grow = Math.min(0.03f, handSpd * 0.03f);                 // a fast hand: the shape is a little wider (the points are older than the real hand)
@@ -2982,6 +2985,44 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     }
 
 
+
+    /** v3.267 "half way to the model": the see-through hand keeps the pose that is tracked but its proportions are pulled half way to the model hand (palm a little narrower, ring and little finger a little shorter, thumb a little longer). Limits keep a curled or turned hand from being stretched. */
+    private void retarget(float[] X, float[] Y) {
+        float ux = X[9] - X[0], uy = Y[9] - Y[0];
+        float pl = (float) Math.hypot(ux, uy);
+        if (pl < 1e-3f) return;
+        ux /= pl; uy /= pl;
+        float vx = -uy, vy = ux;
+        float s5 = (X[5] - X[0]) * vx + (Y[5] - Y[0]) * vy, s17 = (X[17] - X[0]) * vx + (Y[17] - Y[0]) * vy;
+        float pw = Math.abs(s17 - s5) / pl;                                  // palm width in palm lengths (the model: 0.71)
+        if (pw > 0.05f) {
+            float fp = Math.max(0.85f, Math.min(1f, 1f + (0.71f / pw - 1f) * 0.5f));
+            for (int f = 0; f < 4; f++) {
+                int m = 5 + f * 4;
+                float s = (X[m] - X[0]) * vx + (Y[m] - Y[0]) * vy, ds = s * (fp - 1f);
+                for (int j = 0; j < 4; j++) { X[m + j] += vx * ds; Y[m + j] += vy * ds; }
+            }
+        }
+        final float[] T = {1.04f, 0f, 0.95f, 0.72f};                          // finger length / palm length in the model (middle finger is left alone)
+        for (int f = 0; f < 4; f++) {
+            if (f == 1) continue;
+            int m = 5 + f * 4;
+            float len = 0f;
+            for (int j = 0; j < 3; j++) len += (float) Math.hypot(X[m + j + 1] - X[m + j], Y[m + j + 1] - Y[m + j]);
+            float ratio = len / pl;
+            if (ratio < 0.05f) continue;
+            float fac = Math.max(0.82f, Math.min(1.10f, 1f + (T[f] / ratio - 1f) * 0.5f));
+            for (int j = 1; j < 4; j++) { X[m + j] = X[m] + (X[m + j] - X[m]) * fac; Y[m + j] = Y[m] + (Y[m + j] - Y[m]) * fac; }
+        }
+        float tl = 0f;
+        for (int j = 1; j < 4; j++) tl += (float) Math.hypot(X[j + 1] - X[j], Y[j + 1] - Y[j]);
+        float tr = tl / pl;
+        if (tr > 0.05f) {
+            float fac = Math.max(0.9f, Math.min(1.25f, 1f + (1.33f / tr - 1f) * 0.5f));
+            for (int j = 2; j < 5; j++) { X[j] = X[1] + (X[j] - X[1]) * fac; Y[j] = Y[1] + (Y[j] - Y[1]) * fac; }
+        }
+    }
+
     private final float[] bodyQ = new float[42];
     /** v3.262: draws one hand's smooth silhouette (mode 6) into the red channel of the shape picture */
     private void drawBody(int hand, float[] X, float[] Y, float size, float grow, float hwS, float hhS) {
@@ -3037,6 +3078,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 X[k] = (hx * 2f - 1f) * hwS * camScale; Y[k] = (1f - hy * 2f) * hhS * camScale;
                 Z[k] = r[1 + i * 63 + k * 3 + 2];
             }
+            retarget(X, Y);
             float size = (float) Math.hypot(X[9] - X[0], Y[9] - Y[0]);
             if (size < 1e-3f) continue;
             float grow = Math.min(0.03f, handSpd * 0.03f);
@@ -3046,7 +3088,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 for (int j = 0; j < 4; j++) {
                     int id = a0 + j;
                     chX[c][j] = X[id]; chY[c][j] = Y[id]; z += Z[id] * 0.25f;
-                    chR[c][j] = c < 4 ? (SHP_FI[c] * 1.05f + grow) * size * (1f - 0.28f * (j / 3f)) : (SHP_TH[j] * 1.1f + grow) * size;
+                    chR[c][j] = c < 4 ? (SHP_FI[c] * 1.28f + grow) * size * (1f - 0.20f * (j / 3f)) : (SHP_TH[j] * 1.3f * (j >= 2 ? 0.92f : 1f) + grow) * size;
                 }
                 float dx = chX[c][3] - chX[c][2], dy = chY[c][3] - chY[c][2], l = (float) Math.hypot(dx, dy);
                 if (l > 1e-3f) { chX[c][3] += dx / l * 0.035f * size; chY[c][3] += dy / l * 0.035f * size; }
@@ -3094,7 +3136,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             float size = (float) Math.hypot((r[b + 27] - wx) * ar, r[b + 28] - wy);
             if (size < 1e-3f) continue;
             float v1x = (r[b + 15] - wx) * ar, v1y = r[b + 16] - wy, v2x = (r[b + 51] - wx) * ar, v2y = r[b + 52] - wy;
-            float cr = (v1x * v2y - v1y * v2x) / (size * size);        // > 0: palm for a left hand (same sign rule as the palm menu), < 0: palm for a right hand
+            float cr = (v1x * v2y - v1y * v2x) / (size * size);        // measured on real phone pictures (v3.265): > 0 = palm for a RIGHT hand, < 0 = palm for a LEFT hand
             float side = 0f;                                            // +1 left hand, -1 right hand, 0 not sure
             if (n >= 2) {
                 boolean leftInPic = rot180 ? i == 1 : i == 0;
@@ -3104,7 +3146,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 if (lf >= 0f && pmCal < 0f) lf = 1f - lf;
                 if (lf >= 0f && Math.abs(lf - 0.5f) > 0.12f) side = lf > 0.5f ? 1f : -1f;
             }
-            if (side != 0f && Math.abs(cr) > 0.04f) pmTgt[i] = Math.max(0f, Math.min(1f, 0.5f + side * cr * 4f));   // edge-on hands stay where they were
+            if (side != 0f && Math.abs(cr) > 0.04f) pmTgt[i] = Math.max(0f, Math.min(1f, 0.5f - side * cr * 4f));   // edge-on hands stay where they were
             pmSm[i] += (pmTgt[i] - pmSm[i]) * 0.2f;
         }
     }
