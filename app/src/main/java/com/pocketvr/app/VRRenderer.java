@@ -22,6 +22,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     private final Host host;
     private final NvCam cam;
     public volatile boolean stereo = true;
+    public volatile boolean ghostFlat = true;      // v3.271: the see-through hand (mode 6) as a flat 2D picture: one fill + one line, no tubes inside the fingers, no lighting, 5 texture reads instead of ~30 (a lot lighter on a weak GPU)
     public volatile NvGameWorld world3 = null;              // the 3D game in the room (the sword monsters or the gun game, one at a time), drawn while its window is shown
     public volatile Win world3Win = null;
     public final Nv3DHands h3 = new Nv3DHands();         // 3D mode: hands as 3D models, 3D things in the room, the left-hand 🤟 sign that switches it
@@ -984,6 +985,31 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             "float hf2(vec4 h, vec2 q){ vec2 d=q-h.xy; float t=dot(d,h.zw); float L=hs.x; return smoothstep(-1.15*L,-0.75*L,t)*(1.0-smoothstep(2.2*L,3.4*L,length(d))); }" +
             "float tq(vec2 o){ return texture2D(tex,uv+o*px).r; }" +
             "void main(){" +
+            " if (gl > 4.5) {" +                                              // v3.271: the FLAT see-through hand: 5 texture reads, one fill, one line, a thin dark line just outside so it still shows on a bright wall, no lighting, no tubes. back of the hand = grey-blue fill + line + a cap at the wrist; palm = almost clear + a brighter line
+            "  float mf = tq(vec2(0.))*0.36 + (tq(vec2(2.,0.))+tq(vec2(-2.,0.))+tq(vec2(0.,2.))+tq(vec2(0.,-2.)))*0.16;" +
+            "  vec2 qf = vec2(uv.x*hs.y, uv.y);" +
+            "  vec2 e0 = qf - h0.xy; float u0 = dot(e0, h0.zw), v0 = dot(e0, vec2(-h0.w, h0.z)); float c0 = clamp(v0/(0.45*hs.x), -1.0, 1.0); u0 += 0.03*hs.x*(1.0 - c0*c0);" +
+            "  float fa0 = 1.0 - smoothstep(2.2*hs.x, 3.4*hs.x, length(e0));" +
+            "  float Pf = pm.x;" +
+            "  float ff = mix(smoothstep(-0.14*hs.x, -0.11*hs.x, u0), smoothstep(-0.40*hs.x, 0.04*hs.x, u0), pm.x)*fa0;" +
+            "  float cf = (1.0 - smoothstep(0.0, 0.025*hs.x, abs(u0 + 0.115*hs.x)))*(1.0 - pm.x);" +
+            "  if (hs.z > 1.5) {" +
+            "   vec2 e1 = qf - h1.xy; float u1 = dot(e1, h1.zw), v1 = dot(e1, vec2(-h1.w, h1.z)); float c1 = clamp(v1/(0.45*hs.x), -1.0, 1.0); u1 += 0.03*hs.x*(1.0 - c1*c1);" +
+            "   float fa1 = 1.0 - smoothstep(2.2*hs.x, 3.4*hs.x, length(e1));" +
+            "   ff = max(ff, mix(smoothstep(-0.14*hs.x, -0.11*hs.x, u1), smoothstep(-0.40*hs.x, 0.04*hs.x, u1), pm.y)*fa1);" +
+            "   cf = max(cf, (1.0 - smoothstep(0.0, 0.025*hs.x, abs(u1 + 0.115*hs.x)))*(1.0 - pm.y));" +
+            "   if (length(e1) < length(e0)) Pf = pm.y;" +
+            "  }" +
+            "  float insf = smoothstep(0.40, 0.62, mf);" +
+            "  float lnf = 1.0 - smoothstep(0.03, 0.26, abs(mf-0.5));" +
+            "  float aFf = insf*mix(0.20, 0.07, Pf);" +
+            "  float aRf = max(lnf*mix(0.70, 0.90, Pf), cf*insf*0.45);" +
+            "  float aSf = (1.0 - smoothstep(0.30, 0.50, mf))*0.30*smoothstep(0.04, 0.30, mf);" +
+            "  aFf *= ff; aRf = min(aRf*ff, 1.0); aSf *= ff;" +
+            "  float aTf = min(aFf + aRf + aSf, 1.0);" +
+            "  vec3 cFf = vec3(0.60, 0.74, 0.90), cRf = mix(vec3(0.92, 0.97, 1.0), vec3(0.97, 1.0, 1.0), Pf);" +
+            "  gl_FragColor = vec4(min(cFf*aFf + cRf*aRf, vec3(aTf)), aTf)*ha; return;" +
+            " }" +
             " if (gl > 3.5) {" +                                              // v3.256: the Meta Quest look: a thin light-blue line on the edge of the hand with a pale core, a thin pink-red copy of it a hair to the upper left (like the colour fringe in the Quest photos), and a faint blue glow outside; no fill; it runs on down the arm and melts away. (This branch comes first so the other styles' extra texture reads are skipped.)
             "  float mq = s(0.,0.)*0.25 + (s(1.,0.)+s(-1.,0.)+s(0.,1.)+s(0.,-1.))*0.125 + (s(1.,1.)+s(-1.,1.)+s(1.,-1.)+s(-1.,-1.))*0.0625;" +
             "  vec2 fo = vec2(2.,-1.);" +
@@ -2985,7 +3011,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             }
             aaFlush(1f, 1f, 1f);
         }
-        if (skel == 6) drawChains(r, n, hwS, hhS);
+        if (skel == 6 && !ghostFlat) drawChains(r, n, hwS, hhS);
         aaFade = savedFade;
     }
 
@@ -3206,7 +3232,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glUniform3f(ul(progRing, "hs"), palmL * 1.15f, asp, n);
         updatePalmness(r, n);
         GLES20.glUniform2f(ul(progRing, "pm"), pmSm[0], pmSm[1]);
-        GLES20.glUniform1f(ul(progRing, "gl"), skel == 7 ? 4f : skel == 5 ? 3f : skel == 6 ? 2f : (skel == 2 ? 1f : 0f));
+        GLES20.glUniform1f(ul(progRing, "gl"), skel == 7 ? 4f : skel == 5 ? 3f : skel == 6 ? (ghostFlat ? 5f : 2f) : (skel == 2 ? 1f : 0f));
         drawQuad(progRing);
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         GLES20.glDisable(GLES20.GL_BLEND);

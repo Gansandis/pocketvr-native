@@ -229,7 +229,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 if (!rigSaved && cam.rig.isLearned()) saveRig();                  // the hand has just been learned: keep it
                 if (motion != null && motion.enabled) menu.markDirty();      // so the numbers on the walk-around button stay fresh
                 if (hudOn) {
-                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.270 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
+                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.271 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
                             f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
                 } else hud.setText("");
             }
@@ -711,6 +711,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         s.toggle("🎈", "หน้าต่างลอยเบาๆ", () -> rend.floaty, () -> rend.floaty = !rend.floaty);
 
         s.cat("","VR");
+        s.toggle("🪶", "มือโปร่งใส (โหมด 6) แบบแบน 2D — เบากว่ามาก ปิด = แบบเงา/เส้นในนิ้ว (หนัก)", () -> rend.ghostFlat, () -> { rend.ghostFlat = !rend.ghostFlat; try { getSharedPreferences("pvr_3d", MODE_PRIVATE).edit().putBoolean("flat", rend.ghostFlat).apply(); } catch (Throwable ignored) { } });
         s.toggle("🥽", "แยกจอซ้าย-ขวา", () -> rend.stereo, () -> rend.stereo = !rend.stereo);
         s.cycle("👓", "เลนส์ (ชดเชยความโค้ง)", () -> rend.lens == 0 ? "ปิด" : rend.lens == 1 ? "เบา" : rend.lens == 2 ? "กลาง" : "แรง", () -> rend.lens = (rend.lens + 1) % 4);
         s.step("🔭", "มุมมองต่อตา (ให้ตรงกับเลนส์แว่น)", () -> Math.round(rend.vrFov) + " °",
@@ -831,6 +832,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
             h.gesture = sp.getBoolean("ges", true); h.gestureBoth = sp.getBoolean("both", false); h.hideCam = sp.getBoolean("hide", true);
             h.lastMode = sp.getInt("last", 1) == 3 ? 3 : 1;
             boot3d = sp.getBoolean("boot2", false);
+            rend.ghostFlat = sp.getBoolean("flat", true);
             if (boot3d) h.mode = 1;                                    // the 3D hand is the hand of the app (the camera-pixel cut-out is the heavy, flickery one)
         } catch (Throwable ignored) { }
     }
