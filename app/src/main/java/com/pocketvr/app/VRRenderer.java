@@ -1289,6 +1289,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     /** speed with a dead zone: noise of the model while the hand rests must not become a guessed movement */
     private static final int[] ART_PALM = {0, 5, 9, 13, 17};
     private final float[] artV = new float[2], artV2 = new float[2];
+    public volatile boolean tipFix = false;     // v3.279: the cut-out of the hand from the camera's pixels is only used (in modes 5/6) to fix the pointer on the real fingertip; it costs CPU that the hand model needs, so it is off by default
     public volatile boolean artic = true;       // v3.272: fingers look ahead by their speed relative to the palm
     private static float dz(float v) { float a = Math.abs(v) - 0.08f; return a <= 0f ? 0f : (v < 0f ? -a : a); }
     // ---- the wrist is held to the palm (v3.243): the model's wrist point and the move of the wrist that the follower guesses both wander on their own when the hand is waved;
@@ -3591,7 +3592,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         predictNow(now);                                    // where the hand is on screen right now (needed first: the outline mask is made before the scene picture)
         try { ilyUpdate(now); } catch (Throwable ignored) { ilyProg = 0f; }
         final boolean hide3 = h3.mode > 0 && h3.hideCam;     // 3D mode: the camera's own outline / skeleton of the hand is not shown, the 3D hand is
-        cam.noCut = hide3;                                    // ... and the heavy cutting of the hand out of the camera's pixels is not done at all
+        cam.noCut = hide3 || (skel >= 5 && !tipFix);                                    // ... and the heavy cutting of the hand out of the camera's pixels is not done at all
         if (skel >= 5 && !hide3) {
             try { renderShapeMask(dispDraw); } catch (Throwable ignored) { maskReady = false; }   // the hand shape is drawn from the 21 model points alone: no camera pixels, so no lag from the cut-out and no mistakes when the room has the colour of the skin
         } else if (skel >= 2 && skel <= 4 && !hide3) {

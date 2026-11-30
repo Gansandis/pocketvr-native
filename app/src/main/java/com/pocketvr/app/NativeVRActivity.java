@@ -268,7 +268,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 if (!rigSaved && cam.rig.isLearned()) saveRig();                  // the hand has just been learned: keep it
                 if (motion != null && motion.enabled) menu.markDirty();      // so the numbers on the walk-around button stay fresh
                 if (hudOn) {
-                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.278 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
+                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.279 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
                             f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.profDbg.isEmpty() ? "" : "\n" + rend.profDbg) + (benchTxt.isEmpty() ? "" : "\n" + benchTxt) + (depth != null && depth.on && !depth.status.isEmpty() ? "\n" + depth.status : "") + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
                 } else hud.setText("");
             }
@@ -763,6 +763,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         s.toggle("🎈", "หน้าต่างลอยเบาๆ", () -> rend.floaty, () -> rend.floaty = !rend.floaty);
 
         s.cat("","VR");
+        s.toggle("👆", "เคอร์เซอร์ตรงปลายนิ้วชี้จริงจากภาพกล้อง (กิน CPU แย่งโมเดลมือ: ปิด = มือตามเร็วขึ้น เคอร์เซอร์ใช้ตำแหน่งจากโมเดล)", () -> rend.tipFix, () -> { rend.tipFix = !rend.tipFix; try { getSharedPreferences("pvr_3d", MODE_PRIVATE).edit().putBoolean("tipfix", rend.tipFix).apply(); } catch (Throwable ignored) { } });
         s.toggle("🤏", "นิ้วงอ/หุบ: เดาล่วงหน้าตามความเร็วนิ้ว (ลดอาการตามไม่ทัน)", () -> rend.artic, () -> { rend.artic = !rend.artic; try { getSharedPreferences("pvr_3d", MODE_PRIVATE).edit().putBoolean("artic", rend.artic).apply(); } catch (Throwable ignored) { } });
         s.toggle("📏", "วัดความลึกจากภาพกล้อง (ทดลอง, หนัก; เปิดครั้งแรกจะโหลดโมเดล 66MB ต้องต่อเน็ต; ชูฝ่ามือให้เห็นเพื่อรู้สเกล)", () -> depth != null && depth.on, () -> { if (depth != null) depth.on = !depth.on; });
         s.step("🌈", "แผนที่ความลึก: ความทึบ", () -> depth == null ? "-" : Math.round(depth.opacity * 100f) + "%",
@@ -893,6 +894,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
             boot3d = sp.getBoolean("boot2", false);
             rend.ghostFlat = sp.getBoolean("flat", true);
             rend.artic = sp.getBoolean("artic", true);
+            rend.tipFix = sp.getBoolean("tipfix", false);
             if (boot3d) h.mode = 1;                                    // the 3D hand is the hand of the app (the camera-pixel cut-out is the heavy, flickery one)
         } catch (Throwable ignored) { }
     }
