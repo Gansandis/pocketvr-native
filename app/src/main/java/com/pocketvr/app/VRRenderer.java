@@ -913,9 +913,12 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         for (Win w : wins) if (w.c instanceof NvVideo) ((NvVideo) w.c).glLost();
         progDepth = prog(
             "attribute vec2 p; uniform float zs; varying vec2 pp; void main(){ gl_Position=vec4(p*zs,0.,1.); pp=p; }",
-            "precision mediump float; uniform sampler2D dt; uniform float rf; uniform float op; uniform vec2 px; varying vec2 pp;" +
+            "precision mediump float; uniform sampler2D dt; uniform float rf; uniform float op; uniform vec2 px; uniform float wp; uniform mat3 dm; uniform vec2 tn; varying vec2 pp;" +
             "vec3 turbo(float x){ x=clamp(x,0.,1.); vec3 c=vec3(0.13572138,0.09140261,0.10667330)+x*(vec3(4.61539260,2.19418839,12.64194608)+x*(vec3(-42.66032258,4.84296658,-60.58204836)+x*(vec3(132.13108234,-14.18503333,110.36276771)+x*(vec3(-152.94239396,4.27729857,-89.90310912)+x*vec3(59.28637943,2.82956604,27.34824973))))); return clamp(c,0.,1.); }" +
-            "void main(){ vec2 uv=vec2(pp.x*0.5+0.5, 0.5-pp.y*0.5); if(rf>0.5) uv=1.-uv;" +
+            "void main(){ vec2 q=pp;" +
+            " if(wp>0.5){ vec3 d=dm*vec3(pp.x*tn.x,pp.y*tn.y,-1.); if(d.z>-0.02){ gl_FragColor=vec4(0.); return; } q=vec2(d.x/(-d.z)/tn.x, d.y/(-d.z)/tn.y); }" +     // the map was made from a picture taken a moment ago: it is turned by the head's turn since then, so it stays on the room
+            " if(abs(q.x)>1. || abs(q.y)>1.){ gl_FragColor=vec4(0.); return; }" +
+            " vec2 uv=vec2(q.x*0.5+0.5, 0.5-q.y*0.5); if(rf>0.5) uv=1.-uv;" +
             " float v=texture2D(dt,uv).r;" +
             " float gx=texture2D(dt,uv+vec2(px.x,0.)).r-texture2D(dt,uv-vec2(px.x,0.)).r, gy=texture2D(dt,uv+vec2(0.,px.y)).r-texture2D(dt,uv-vec2(0.,px.y)).r;" +
             " vec3 n=normalize(vec3(-gx*6., -gy*6., 1.)); float sh=0.55+0.6*dot(n, normalize(vec3(-0.4,0.5,0.8)));" +
@@ -3308,6 +3311,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     }
 
     // ---- soft-edged lines and dots: every stroke is a small quad whose edge fades over ~1.5 px, so nothing looks jagged ----
+    private float[] depthRot = null;
     private int progDepth; private final int[] depthTex = new int[1]; private int depthSeq = -1;
     /** v3.274: the depth map (cam.depth) over the camera picture: colour = distance (near = warm), shading + thin lines = bumps and dents */
     private void drawDepthOverlay() {
@@ -3329,6 +3333,8 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
             GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, NvDepth.N, NvDepth.N, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, java.nio.ByteBuffer.wrap(t));
             depthSeq = seq;
+            float[] rb = rotBefore(dp.texCapNs - (long) (camLagMs * 1_000_000L));
+            depthRot = rb == null ? null : rb.clone();
         }
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
@@ -3338,6 +3344,20 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glUniform1f(ul(progDepth, "rf"), rot180 ? 1f : 0f);
         GLES20.glUniform1f(ul(progDepth, "op"), Math.max(0.1f, Math.min(0.95f, dp.opacity)));
         GLES20.glUniform2f(ul(progDepth, "px"), 1f / NvDepth.N, 1f / NvDepth.N);
+        {
+            float[] fr = depthRot, rn0 = rotView;
+            boolean wp = reproj && fr != null && rn0 != null;
+            if (wp) {
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) {
+                    float sum = 0f;
+                    for (int k = 0; k < 3; k++) sum += fr[k * 4 + i] * rn0[k * 4 + j];
+                    dm3[j * 3 + i] = sum;
+                }
+                GLES20.glUniformMatrix3fv(ul(progDepth, "dm"), 1, false, dm3, 0);
+                GLES20.glUniform2f(ul(progDepth, "tn"), tanH, tanV);
+            }
+            GLES20.glUniform1f(ul(progDepth, "wp"), wp ? 1f : 0f);
+        }
         drawQuad(progDepth);
         GLES20.glDisable(GLES20.GL_BLEND);
     }

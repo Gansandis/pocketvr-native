@@ -56,15 +56,18 @@ public class NvDepth {
     private final float[] hand = new float[63];
     private boolean handOk = false;
     private float hFovS = 1.15f;
+    private long capNsS = 0;
+    /** System.nanoTime() of the camera picture the newest depth map was computed from (the screen turns the map with the head by the turn since then) */
+    public volatile long texCapNs = 0;
 
     /** called from the camera thread with the colour picture given to the hand model (ARGB ints) and the newest hand result */
     public void offer(int[] px, int w, int h, float[] res, float hFov, long nowMs) {
         if (!on || failed || px == null || w * h > snap.length) return;
-        long gap = Math.max(450L, (long) (inferMs * 1.5f)) + penalty;
+        long gap = penalty;                                  // v3.275: as fast as the network can go (it runs on its own thread; the screen stays at 60 fps)
         if (nowMs - lastRun < gap || !busy.compareAndSet(false, true)) return;
         lastRun = nowMs;
         System.arraycopy(px, 0, snap, 0, w * h);
-        sw = w; sh = h; hFovS = hFov;
+        sw = w; sh = h; hFovS = hFov; capNsS = nowMs * 1000000L;
         handOk = res != null && res.length >= 64 && res[0] >= 1;
         if (handOk) { System.arraycopy(res, 1, hand, 0, 63); }
         ex.execute(() -> {
@@ -183,7 +186,7 @@ public class NvDepth {
         float mn = 1e30f, mx = -1e30f;
         for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
             float v = Math.max(0f, out[0][y][x][0]);
-            ds[y * N + x] = haveDs ? ds[y * N + x] * 0.45f + v * 0.55f : v;
+            ds[y * N + x] = haveDs ? ds[y * N + x] * 0.3f + v * 0.7f : v;
         }
         haveDs = true;
         for (int i = 0; i < N * N; i++) { mn = Math.min(mn, ds[i]); mx = Math.max(mx, ds[i]); }
@@ -229,7 +232,7 @@ public class NvDepth {
             for (int i = 0; i < N * N; i++) t[i] = (byte) Math.max(0, Math.min(255, Math.round((ds[i] - mn) / span * 255f)));
             status = String.format(java.util.Locale.US, "ความลึก[%s %.0f ms]: ยังไม่รู้สเกล — ชูมือให้กล้องเห็นฝ่ามือสักครู่ (ตอนนี้เป็นแค่ใกล้/ไกลเทียบกัน)", mode, inferMs);
         }
-        tex = t; texSeq++;
+        tex = t; texCapNs = capNsS; texSeq++;
     }
 
     private float len(int a, int b, float aspect) {
