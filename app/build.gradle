@@ -40,4 +40,6 @@ android {
 dependencies {
     implementation 'androidx.webkit:webkit:1.10.0'
     implementation 'com.google.mediapipe:tasks-vision:0.10.14'   // native hand model (NativeHands)
+    implementation 'org.tensorflow:tensorflow-lite:2.14.0'        // v3.274: depth network (NvDepth)
+    implementation 'org.tensorflow:tensorflow-lite-gpu:2.14.0'
 }

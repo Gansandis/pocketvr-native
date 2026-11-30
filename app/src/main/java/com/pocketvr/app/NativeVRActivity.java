@@ -21,6 +21,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
     private GLSurfaceView gl;
     private VRRenderer rend;
     private NvCam cam;
+    private NvDepth depth;
     private NvHands hands;
     private TextView hud;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -229,8 +230,8 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 if (!rigSaved && cam.rig.isLearned()) saveRig();                  // the hand has just been learned: keep it
                 if (motion != null && motion.enabled) menu.markDirty();      // so the numbers on the walk-around button stay fresh
                 if (hudOn) {
-                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.273 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
-                            f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
+                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.274 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
+                            f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (depth != null && depth.on && !depth.status.isEmpty() ? "\n" + depth.status : "") + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
                 } else hud.setText("");
             }
             ui.postDelayed(this, 500);
@@ -354,6 +355,19 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         installCrashLog();
         hands = new NvHands();
         cam = new NvCam(this, hands, this);
+        depth = new NvDepth();                                   // v3.274: depth from the camera picture (the model files are in assets/depth, in pieces)
+        try {
+            final java.util.ArrayList<String> dn = new java.util.ArrayList<>();
+            String[] all = getAssets().list("depth");
+            if (all != null) for (String n : all) if (n.contains(".part")) dn.add(n);
+            java.util.Collections.sort(dn);
+            depth.source = new NvDepth.Source() {
+                public int count() { return dn.size(); }
+                public java.io.InputStream open(int i) throws java.io.IOException { return getAssets().open("depth/" + dn.get(i)); }
+            };
+        } catch (Throwable ignored) { }
+        depth.modelFile = new java.io.File(getFilesDir(), "midas_v21_small.tflite");
+        cam.depth = depth;
         cam.detPaceMs = 0;
         rend = new VRRenderer(this, cam);
         rend.onKeysBtn = w -> {                                              // the keyboard button of the bar under every window: it types into THAT window
@@ -712,6 +726,10 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
 
         s.cat("","VR");
         s.toggle("🤏", "นิ้วงอ/หุบ: เดาล่วงหน้าตามความเร็วนิ้ว (ลดอาการตามไม่ทัน)", () -> rend.artic, () -> { rend.artic = !rend.artic; try { getSharedPreferences("pvr_3d", MODE_PRIVATE).edit().putBoolean("artic", rend.artic).apply(); } catch (Throwable ignored) { } });
+        s.toggle("📏", "วัดความลึกจากภาพกล้อง (ทดลอง, หนัก; เปิดครั้งแรกจะโหลดโมเดล 66MB ต้องต่อเน็ต; ชูฝ่ามือให้เห็นเพื่อรู้สเกล)", () -> depth != null && depth.on, () -> { if (depth != null) depth.on = !depth.on; });
+        s.step("🌈", "แผนที่ความลึก: ความทึบ", () -> depth == null ? "-" : Math.round(depth.opacity * 100f) + "%",
+                () -> { if (depth != null) depth.opacity = Math.max(0.1f, Math.round((depth.opacity - 0.1f) * 10f) / 10f); },
+                () -> { if (depth != null) depth.opacity = Math.min(0.95f, Math.round((depth.opacity + 0.1f) * 10f) / 10f); });
         s.toggle("🪶", "มือโปร่งใส (โหมด 6) แบบแบน 2D — เบากว่ามาก ปิด = แบบเงา/เส้นในนิ้ว (หนัก)", () -> rend.ghostFlat, () -> { rend.ghostFlat = !rend.ghostFlat; try { getSharedPreferences("pvr_3d", MODE_PRIVATE).edit().putBoolean("flat", rend.ghostFlat).apply(); } catch (Throwable ignored) { } });
         s.toggle("🥽", "แยกจอซ้าย-ขวา", () -> rend.stereo, () -> rend.stereo = !rend.stereo);
         s.cycle("👓", "เลนส์ (ชดเชยความโค้ง)", () -> rend.lens == 0 ? "ปิด" : rend.lens == 1 ? "เบา" : rend.lens == 2 ? "กลาง" : "แรง", () -> rend.lens = (rend.lens + 1) % 4);

@@ -467,6 +467,7 @@ public class NvCam {
     public volatile float camFps = 0, detHz = 0, convMs = 0;
     public volatile float hFov = 1.15f;           // horizontal field of view of the camera, radians
     public volatile NvMotion motion;
+    public volatile NvDepth depth;                 // v3.274: depth from the camera picture (experimental), fed from the same picture as the hand model
     public volatile long detPaceMs = 0;
     public volatile int ecoMode = 0;              // 0 cool, 1 warm, 2 hot (set by the activity): when warm, the hand is looked for less often WHILE IT IS STILL (it is tracked by the picture's motion in between)
     public volatile long stillPaceMs = 0;         // 0 = the hand moves; else how long the model may rest between two looks because the hand has been still for a while
@@ -700,6 +701,7 @@ public class NvCam {
             lastDet = now;
             long c0 = System.nanoTime();
             final Bitmap bmp = yuvToBitmap(img, this);
+            { NvDepth dp = depth; if (dp != null && dp.on && pxBuf != null) { try { dp.offer(pxBuf, bmp.getWidth(), bmp.getHeight(), result, hFov, now); } catch (Throwable ignored) { } } }
             convMs += ((System.nanoTime() - c0) / 1e6f - convMs) * 0.2f;
             final long ts = now;
             final float arB = (float) bmp.getWidth() / Math.max(1, bmp.getHeight());     // (read now: the hand model recycles the picture)

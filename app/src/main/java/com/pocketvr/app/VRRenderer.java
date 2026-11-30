@@ -911,6 +911,17 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glDisable(GLES20.GL_DITHER);                // no dithering: a little less work for every pixel
         panoTex = 0; panoOn = false;
         for (Win w : wins) if (w.c instanceof NvVideo) ((NvVideo) w.c).glLost();
+        progDepth = prog(
+            "attribute vec2 p; uniform float zs; varying vec2 pp; void main(){ gl_Position=vec4(p*zs,0.,1.); pp=p; }",
+            "precision mediump float; uniform sampler2D dt; uniform float rf; uniform float op; uniform vec2 px; varying vec2 pp;" +
+            "vec3 turbo(float x){ x=clamp(x,0.,1.); vec3 c=vec3(0.13572138,0.09140261,0.10667330)+x*(vec3(4.61539260,2.19418839,12.64194608)+x*(vec3(-42.66032258,4.84296658,-60.58204836)+x*(vec3(132.13108234,-14.18503333,110.36276771)+x*(vec3(-152.94239396,4.27729857,-89.90310912)+x*vec3(59.28637943,2.82956604,27.34824973))))); return clamp(c,0.,1.); }" +
+            "void main(){ vec2 uv=vec2(pp.x*0.5+0.5, 0.5-pp.y*0.5); if(rf>0.5) uv=1.-uv;" +
+            " float v=texture2D(dt,uv).r;" +
+            " float gx=texture2D(dt,uv+vec2(px.x,0.)).r-texture2D(dt,uv-vec2(px.x,0.)).r, gy=texture2D(dt,uv+vec2(0.,px.y)).r-texture2D(dt,uv-vec2(0.,px.y)).r;" +
+            " vec3 n=normalize(vec3(-gx*6., -gy*6., 1.)); float sh=0.55+0.6*dot(n, normalize(vec3(-0.4,0.5,0.8)));" +
+            " float iso=1.-smoothstep(0.0,0.10,abs(fract(v*12.)-0.5)*2.);" +                        // thin lines at equal distances: the bumps and dents show as bends in them
+            " vec3 c=turbo(v)*sh; c=mix(c, c*0.45, iso*0.6);" +
+            " gl_FragColor=vec4(c*op, op); }");
         progCam = prog(
             "attribute vec2 p; uniform float zs; varying vec2 pp; void main(){ gl_Position=vec4(p*zs,0.,1.); pp=p; }",
             "#extension GL_OES_EGL_image_external : require\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
@@ -1155,7 +1166,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 " gl_FragColor=vec4(cov);\n" +
                 "}\n");
         triBuf = fb(4096);
-        lutTex = 0; maskW = 0; maskFbo[0] = 0; maskTex[0] = 0; refFbo[0] = 0; refTex[0] = 0;
+        lutTex = 0; maskW = 0; maskFbo[0] = 0; maskTex[0] = 0; refFbo[0] = 0; refTex[0] = 0; depthTex[0] = 0; depthSeq = -1;
         progPanel = prog(
             "attribute vec2 p; uniform mat4 mvp; uniform vec2 hs; varying vec2 uv; void main(){ gl_Position=mvp*vec4(p*hs,0.,1.); uv=vec2(p.x*0.5+0.5, 0.5-p.y*0.5); }",
             "precision mediump float; uniform sampler2D tex; uniform float al; varying vec2 uv; void main(){ gl_FragColor=texture2D(tex,uv)*al; }");
@@ -3297,6 +3308,40 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     }
 
     // ---- soft-edged lines and dots: every stroke is a small quad whose edge fades over ~1.5 px, so nothing looks jagged ----
+    private int progDepth; private final int[] depthTex = new int[1]; private int depthSeq = -1;
+    /** v3.274: the depth map (cam.depth) over the camera picture: colour = distance (near = warm), shading + thin lines = bumps and dents */
+    private void drawDepthOverlay() {
+        NvDepth dp = cam.depth;
+        if (dp == null || !dp.on || progDepth == 0) return;
+        byte[] t = dp.tex; int seq = dp.texSeq;
+        if (t == null || t.length != NvDepth.N * NvDepth.N) return;
+        if (depthTex[0] == 0) {
+            GLES20.glGenTextures(1, depthTex, 0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTex[0]);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTex[0]);
+        if (seq != depthSeq) {
+            GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, NvDepth.N, NvDepth.N, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, java.nio.ByteBuffer.wrap(t));
+            depthSeq = seq;
+        }
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glUseProgram(progDepth);
+        GLES20.glUniform1i(ul(progDepth, "dt"), 0);
+        GLES20.glUniform1f(ul(progDepth, "zs"), camScale);
+        GLES20.glUniform1f(ul(progDepth, "rf"), rot180 ? 1f : 0f);
+        GLES20.glUniform1f(ul(progDepth, "op"), Math.max(0.1f, Math.min(0.95f, dp.opacity)));
+        GLES20.glUniform2f(ul(progDepth, "px"), 1f / NvDepth.N, 1f / NvDepth.N);
+        drawQuad(progDepth);
+        GLES20.glDisable(GLES20.GL_BLEND);
+    }
+
     private int progAA;
     private float aaFade = 1f;
     private FloatBuffer aaBuf, chainBuf;
@@ -3546,6 +3591,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         } else {
         drawCamera(false);
+        try { drawDepthOverlay(); } catch (Throwable ignored) { }
         }
         draw3D();
         computePanel();
