@@ -22,6 +22,44 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
     private VRRenderer rend;
     private NvCam cam;
     private NvDepth depth;
+    private volatile String benchTxt = "";
+    private boolean benching = false;
+
+    /** v3.278: one tap, real numbers: the hand model on the graphics chip and on the processor, one after the other, each for 6 s after a short warm-up; then the setting is put back */
+    private void benchHands() {
+        if (benching || cam == null || hands == null) return;
+        benching = true;
+        final boolean keep = cam.handsGpu;
+        final float[][] acc = new float[2][3];             // [mode][sumMs, sumHz, n]
+        final String[] nm = {"GPU", "CPU"};
+        benchTxt = "วัดโมเดลมือ: เริ่ม… ชูมือค้างไว้ในภาพ";
+        final Runnable[] phase = new Runnable[1];
+        final int[] mode = {0};
+        phase[0] = () -> {
+            final int m = mode[0];
+            cam.handsGpu = (m == 0);
+            benchTxt = "วัดโมเดลมือ: กำลังวัด " + nm[m] + " … (ชูมือค้างไว้)";
+            for (int i = 0; i < 12; i++) {                 // warm-up 3 s (the model is opened again), then samples every 0.5 s for 6 s
+                final boolean sample = i >= 6;
+                ui.postDelayed(() -> {
+                    if (sample && hands.inferMs > 1f) { acc[m][0] += hands.inferMs; acc[m][1] += cam.detHz; acc[m][2] += 1f; }
+                }, 500L * (i + 1));
+            }
+            ui.postDelayed(() -> {
+                if (m == 0) { mode[0] = 1; phase[0].run(); return; }
+                cam.handsGpu = keep;
+                StringBuilder sb = new StringBuilder("วัดโมเดลมือ (เสร็จ): ");
+                for (int k = 0; k < 2; k++) {
+                    float n = Math.max(1f, acc[k][2]);
+                    sb.append(nm[k]).append(' ').append(Math.round(acc[k][0] / n)).append(" ms / ").append(String.format(java.util.Locale.US, "%.1f", acc[k][1] / n)).append(" Hz").append(k == 0 ? "  |  " : "");
+                }
+                sb.append("  (อุณหภูมิ ").append(String.format(java.util.Locale.US, "%.0f", tempC)).append("°C; ตั้งกลับเป็น ").append(keep ? "GPU" : "CPU").append(")");
+                benchTxt = sb.toString();
+                benching = false;
+            }, 6500L);
+        };
+        phase[0].run();
+    }
     private NvHands hands;
     private TextView hud;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -230,8 +268,8 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 if (!rigSaved && cam.rig.isLearned()) saveRig();                  // the hand has just been learned: keep it
                 if (motion != null && motion.enabled) menu.markDirty();      // so the numbers on the walk-around button stay fresh
                 if (hudOn) {
-                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.277 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
-                            f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.profDbg.isEmpty() ? "" : "\n" + rend.profDbg) + (depth != null && depth.on && !depth.status.isEmpty() ? "\n" + depth.status : "") + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
+                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.278 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
+                            f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.profDbg.isEmpty() ? "" : "\n" + rend.profDbg) + (benchTxt.isEmpty() ? "" : "\n" + benchTxt) + (depth != null && depth.on && !depth.status.isEmpty() ? "\n" + depth.status : "") + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
                 } else hud.setText("");
             }
             ui.postDelayed(this, 500);
@@ -767,6 +805,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         s.cat("","Position");
         s.toggle("👁", "กล้องช่วยกันจอไหลข้าง (ลองใช้ — ปิดไว้ก่อน: ฉากใกล้ๆ อ่านมือสั่นเป็นการหมุน)", () -> vis.on, () -> { vis.on = !vis.on; motion.visOn = vis.on; });
         s.toggle("🧭", "เข็มทิศช่วยแก้ทิศ (กันจอไหล)", () -> compass, () -> compass = !compass);
+        s.action("🏁", "วัดความเร็วโมเดลมือ GPU เทียบ CPU (ชูมือค้างไว้ในภาพประมาณ 25 วินาที ผลขึ้นบนจอ)", "เริ่มวัด", () -> runOnUiThread(this::benchHands));
         s.action("📍", "จัดหน้าต่างมาตรงหน้า", "จัดกลางใหม่", () -> rend.recenter = true);
         s.cycle("🚶", "เดินรอบได้", () -> motion.enabled ? (motion.err.isEmpty() ? String.format("เปิด %.1f,%.1f ม.", motion.px, motion.py) : "ผิดพลาด") : "ปิดอยู่", () -> {
             motion.enabled = !motion.enabled;
