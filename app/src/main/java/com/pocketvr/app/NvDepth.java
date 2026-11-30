@@ -25,6 +25,7 @@ public class NvDepth {
 
     public static final int N = 256;
     public volatile boolean on = false;
+    public volatile boolean slow = false;           // set by the renderer while the screen is slower than 45 fps
     public volatile float opacity = 0.6f;
     public volatile String status = "";
     public volatile Source source;
@@ -57,13 +58,15 @@ public class NvDepth {
     private boolean handOk = false;
     private float hFovS = 1.15f;
     private long capNsS = 0;
+    private String gpuWhy = "";
     /** System.nanoTime() of the camera picture the newest depth map was computed from (the screen turns the map with the head by the turn since then) */
     public volatile long texCapNs = 0;
 
     /** called from the camera thread with the colour picture given to the hand model (ARGB ints) and the newest hand result */
     public void offer(int[] px, int w, int h, float[] res, float hFov, long nowMs) {
         if (!on || failed || px == null || w * h > snap.length) return;
-        long gap = penalty;                                  // v3.275: as fast as the network can go (it runs on its own thread; the screen stays at 60 fps)
+        // v3.276: the video showed 1.3 s per picture on the processor and the hand model slowing down (150 -> 200 ms) while it ran: so it only works about 40 % of the time, and hardly at all while the screen is below 45 fps
+        long gap = penalty + (slow ? 4000L : Math.max(250L, (long) (inferMs * 1.5f)));
         if (nowMs - lastRun < gap || !busy.compareAndSet(false, true)) return;
         lastRun = nowMs;
         System.arraycopy(px, 0, snap, 0, w * h);
@@ -116,11 +119,13 @@ public class NvDepth {
             try { if (it != null) it.close(); } catch (Throwable ignored) { }
             try { if (gpu != null) gpu.close(); } catch (Throwable ignored) { }
             it = null; gpu = null;
+            String why = String.valueOf(t.getMessage()); if (why.length() > 70) why = why.substring(0, 70);
+            gpuWhy = t.getClass().getSimpleName() + " " + why.replace('\n', ' ');
             Interpreter.Options o = new Interpreter.Options();
-            o.setNumThreads(4);
+            o.setNumThreads(2);                                // two, not four: the hand model and the camera need the other cores
             it = new Interpreter(mb, o);
             infer();
-            mode = "CPU";
+            mode = "CPU (GPU ไม่ติด: " + gpuWhy + ")";
         }
     }
 

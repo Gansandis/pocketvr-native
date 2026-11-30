@@ -1342,7 +1342,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     public volatile String perfDbg = "";
     private long pfLastT = 0, pfWinT = 0;
     private final float[] pfDt = new float[240], pfAge = new float[240];
-    private int pfN = 0, pfA = 0, pfNew = 0, pfSlow33 = 0, pfSlow50 = 0;
+    private int pfN = 0, pfA = 0, pfNew = 0, pfSlow33 = 0, pfSlow50 = 0, pfLowSec = 0;
     private void perfStep(long now, float[] r, boolean newAnswer) {
         if (pfLastT > 0) {
             float dt = now - pfLastT;
@@ -1371,6 +1371,10 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 am /= pfA; ap = c[Math.min(pfA - 1, (int) (pfA * 0.95f))]; ax = c[pfA - 1];
             }
             perfDbg = String.format(java.util.Locale.US, "วัด: เฟรม %.0f/วิ ห่างสุด %.0f p95 %.0f ms (>33ms %d, >50ms %d) | ข้อมูลมืออายุ เฉลี่ย %.0f p95 %.0f สูงสุด %.0f ms | โมเดลตอบ %.0f Hz", pfN / sec, mx, p95, pfSlow33, pfSlow50, am, ap, ax, pfNew / sec);
+            {   NvDepth dp = cam.depth;                                           // the depth network gives way while the screen is slow
+                pfLowSec = (pfN / sec) < 45f ? pfLowSec + 1 : 0;
+                if (dp != null) dp.slow = pfLowSec >= 3;
+            }
             pfN = 0; pfA = 0; pfNew = 0; pfSlow33 = 0; pfSlow50 = 0; pfWinT = now;
         }
     }
