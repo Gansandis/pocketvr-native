@@ -26,7 +26,7 @@ public class NvMotion {
     static long clockMs() { return testClockMs >= 0 ? testClockMs : System.nanoTime() / 1000000L; }
     public volatile boolean visOn = false;              // off to begin with: on the phone it read a small shake of the hand as a turn (see NvVisYaw) and left the windows turned
     /** is the camera picture worth looking at at all (walking, the drift helper or the timing helper)? */
-    public boolean wanted() { return enabled || visOn || tune.on; }
+    public boolean wanted() { return enabled || visOn || tune.on || autoOn; }
     public volatile float resX = 0f, resY = 0f, resSpan = 0f, resTanH = 0.8f;
     public volatile int resSeq = 0, resUsed = 0;
     public volatile long resMs = 0L;
@@ -86,6 +86,16 @@ public class NvMotion {
     /** finds by itself how much older the picture really is than its time says (see NvLagTune); offMs is added to the picture's age everywhere */
     public final NvLagTune tune = new NvLagTune();
     public volatile float offMs = 0f;
+    // ---- v3.283: measures the picture's delay itself every 10 s from the head's own movement (NvLagFit): no button, nothing to do but turn the head now and then ----
+    public volatile boolean autoOn = true;
+    public volatile float autoOffMs = 0f;               // learned: the picture is this much older than its time says (ms); loaded from / saved to the phone by the activity
+    public volatile String autoNote = "";
+    public volatile int autoSeq = 0;                     // counts the changes of autoOffMs (so they can be saved)
+    public volatile float fovScale = 1f, fovEstDeg = 0f;
+    private final NvLagFit fit = new NvLagFit();
+    private long fitT0 = 0, lookPrevAt = 0L, lookNewAt = 0L;
+    private int fitEdge = 0;
+    private final long[] looksAt = new long[4];
     private static final long ALT_NS = 20_000_000L;      // the same pictures are also looked up this much earlier, to see how the answer changes with the lag
     private final float[][] rotsAlt = new float[K + 1][];
     public volatile String how = "", size = "";
@@ -136,8 +146,8 @@ public class NvMotion {
         float[] rn = null;
         long nowEl = SystemClock.elapsedRealtimeNanos();
         long imgTs = img.getTimestamp();
-        long offNs = tune.on ? (long) (tune.offMs * 1e6) : 0L;
-        offMs = tune.on ? (float) tune.offMs : 0f;
+        long offNs = tune.on ? (long) (tune.offMs * 1e6) : (autoOn ? (long) (autoOffMs * 1e6) : 0L);
+        offMs = tune.on ? (float) tune.offMs : (autoOn ? autoOffMs : 0f);
         long look = 0L;
         long age = nowEl - imgTs;
         if (age > 8_000_000L && age < 350_000_000L) { look = imgTs - offNs; rn = rotAt(look); how = "เวลาภาพ"; }       // the picture's own time makes sense (the same test the renderer uses)
@@ -163,13 +173,14 @@ public class NvMotion {
                 dst[y * GW + x] = (byte) (v >> 2);
             }
         }
-        rots[wr] = rn; rotsAlt[wr] = rnAlt;
+        rots[wr] = rn; rotsAlt[wr] = rnAlt; looksAt[wr] = look;
         tss[wr] = tsReal ? imgTs : nowEl;
         float tanH = (float) Math.tan(hFov / 2.0), tanV = tanH * h / w;
         if (count >= K) {
             int old = (wr + 1) % (K + 1);                // the picture K looks ago
             cur = dst; prev = frames[old]; rotPrev = rots[old]; rotPrevAlt = rotsAlt[old]; rotNewAlt = rnAlt;
             spanNs = tss[wr] - tss[old];
+            lookPrevAt = looksAt[old]; lookNewAt = look;
             if (rotPrev != null) {
                 try { track(rn, tanH, tanV); } catch (Throwable t) { quality = 0; err = String.valueOf(t); }
             }
@@ -189,7 +200,8 @@ public class NvMotion {
         // while the head is turning fast the gyro and the picture are never perfectly in step, which would look like walking: skip those moments
         float tr = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6] + a[8] * b[8] + a[9] * b[9] + a[10] * b[10];
         float cosT = Math.max(-1f, Math.min(1f, (tr - 1f) * 0.5f));
-        if (cosT < 0.985f) { quality = 0; lastA = lastB = lastC = 0; return; }       // more than ~10 degrees in these looks
+        if (cosT < 0.985f) { quality = 0; lastA = lastB = lastC = 0; return; }
+        if (!(enabled || visOn || tune.on) && cosT > 0.99997f) return;                // only the timing measurement is running and the head is (nearly) still: nothing to learn, no work       // more than ~10 degrees in these looks
         calmTurn = cosT > 0.9993f;                                                   // under ~2 degrees in these looks: the gyro and the picture are in step
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < 3; j++)
@@ -270,6 +282,7 @@ public class NvMotion {
         if (!fit(ex, ey, rx, ry, use, n, sol)) { quality = 0; return; }
         usedN = used;
         lagSample(rn, tanH, tanV, sol, used);
+        try { fitSample(rn, tanH, tanV, sol, used); } catch (Throwable t) { err = "fit:" + t; }
         if (used >= 14 && calmTurn && spanNs > 30_000_000L && spanNs < 600_000_000L) {   // enough spots agree, no fast turn: a result for the turn check
             resX = sol[0]; resY = sol[1]; resSpan = spanNs / 1e9f; resTanH = tanH; resUsed = used; resMs = clockMs(); resSeq++;
         }
@@ -317,6 +330,56 @@ public class NvMotion {
         if (!centreShift(rotPrev, rn, tanH, tanV, p0) || !centreShift(rotPrevAlt, rotNewAlt, tanH, tanV, p1)) return;
         double k = 1.0 / (ALT_NS / 1e6);
         tune.add(sol[0], sol[1], (p1[0] - p0[0]) * k, (p1[1] - p0[1]) * k, used, clockMs());
+    }
+
+    /** gives NvLagFit one pair of pictures: what the pixels moved (the sensor's answer plus the left-over) against what the sensor says for every possible extra delay */
+    private void fitSample(float[] rn, float tanH, float tanV, float[] sol, int used) {
+        if (!autoOn || tune.on || used < 14 || lookPrevAt == 0L || lookNewAt == 0L || spanNs < 30_000_000L || spanNs > 600_000_000L) return;
+        if (Math.abs(sol[0]) > 0.05f || Math.abs(sol[1]) > 0.05f) return;           // a bad match, not a timing error
+        float[] p0 = new float[2], pp = new float[2];
+        if (!centreShift(rotPrev, rn, tanH, tanV, p0)) return;
+        double mx = p0[0] + sol[0], my = p0[1] + sol[1];
+        double[] px = new double[NvLagFit.N], py = new double[NvLagFit.N];
+        for (int i = 0; i < NvLagFit.N; i++) {
+            long d = (long) (NvLagFit.tau(i) * 1e6);
+            float[] a = rotAt(lookPrevAt - d), b = rotAt(lookNewAt - d);
+            if (a == null || b == null || !centreShift(a, b, tanH, tanV, pp)) return;
+            px[i] = pp[0]; py[i] = pp[1];
+        }
+        fit.add(mx, my, px, py);
+        long now = clockMs();
+        if (fitT0 == 0) fitT0 = now;
+        if (now - fitT0 >= 10000) {
+            boolean done = fitSolve(tanH);
+            if (done || now - fitT0 >= 30000) { fit.reset(); fitT0 = now; }
+        }
+    }
+
+    /** every 10 s: the best extra delay of the last window; true when there was enough to judge (good or not) */
+    private boolean fitSolve(float tanH) {
+        NvLagFit.Result r = fit.solve();
+        java.util.Locale L = java.util.Locale.US;
+        if (!r.ok) {
+            autoNote = String.format(L, "เวลากล้องอัตโนมัติ %+.0f ms | รอบนี้วัดไม่ได้: %s", autoOffMs, r.why);
+            return r.n >= 50;
+        }
+        fovScale = (float) r.scale;
+        fovEstDeg = (float) Math.toDegrees(2.0 * Math.atan(tanH / Math.max(0.3, r.scale)));
+        double step = r.tauMs;                                         // extra delay still missing (+ = the picture is older than assumed)
+        String fov = Math.abs(r.scale - 1.0) > 0.05 ? String.format(L, " | มุมกล้องจากการวัด ≈ %.0f°", fovEstDeg) : "";
+        if (Math.abs(step) < 4.0) {
+            autoNote = String.format(L, "เวลากล้องอัตโนมัติ %+.0f ms | วัดได้คลาด %+.0f ms (นิ่งแล้ว) ชัด %.0f%%%s", autoOffMs, step, r.sharp * 100, fov);
+            fitEdge = 0;
+            return true;
+        }
+        float nu = (float) (autoOffMs + 0.6 * step);
+        boolean edge = nu <= -60f || nu >= 120f;
+        nu = Math.max(-60f, Math.min(120f, nu));
+        fitEdge = edge ? fitEdge + 1 : 0;
+        if (fitEdge >= 3) { autoOn = false; autoOffMs = 0f; autoSeq++; autoNote = "เวลากล้องอัตโนมัติ: ปิดตัวเอง (ค่าชนขอบช่วง ไม่ใช่เรื่องเวลา)"; return true; }
+        autoOffMs = nu; autoSeq++;
+        autoNote = String.format(L, "เวลากล้องอัตโนมัติ %+.0f ms | วัดได้คลาด %+.0f ms (ปรับแล้ว) ชัด %.0f%%%s", autoOffMs, step, r.sharp * 100, fov);
+        return true;
     }
 
     // least squares for  dx = a + c*x,  dy = b + c*y
