@@ -268,7 +268,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 if (!rigSaved && cam.rig.isLearned()) saveRig();                  // the hand has just been learned: keep it
                 if (motion != null && motion.enabled) menu.markDirty();      // so the numbers on the walk-around button stay fresh
                 if (hudOn) {
-                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.281 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
+                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.282 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
                             f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.pf60.isEmpty() ? "" : "\n" + rend.pf60) + (rend.profDbg.isEmpty() ? "" : "\n" + rend.profDbg) + (benchTxt.isEmpty() ? "" : "\n" + benchTxt) + (depth != null && depth.on && !depth.status.isEmpty() ? "\n" + depth.status : "") + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
                 } else hud.setText("");
             }
@@ -784,6 +784,9 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         s.step("🕐", "ความหน่วงของภาพกล้อง (ปรับให้ภาพนิ่งตอนหันหัว)", () -> rend.camLagMeasured > 0f ? "อัตโนมัติ " + Math.round(rend.camLagMeasured) + " ms" : rend.camLagMs + " ms",
                 () -> rend.camLagMs = Math.max(0, rend.camLagMs - 10),
                 () -> rend.camLagMs = Math.min(250, rend.camLagMs + 10));
+        s.step("⏲", "ชดเชยเวลาภาพกล้องเพิ่ม (ถ้าหันหัวแล้วหน้าต่างไหลเทียบกับห้อง ลองเพิ่ม/ลดทีละ 10)", () -> (rend.camOffMs > 0 ? "+" : "") + rend.camOffMs + " ms",
+                () -> { rend.camOffMs = Math.max(-80, rend.camOffMs - 10); try { getSharedPreferences("pvr_3d", MODE_PRIVATE).edit().putInt("camoff", rend.camOffMs).apply(); } catch (Throwable ignored) { } },
+                () -> { rend.camOffMs = Math.min(150, rend.camOffMs + 10); try { getSharedPreferences("pvr_3d", MODE_PRIVATE).edit().putInt("camoff", rend.camOffMs).apply(); } catch (Throwable ignored) { } });
         s.toggle("📌", "ตรึงเคอร์เซอร์ตอนปิดนิ้ว (ตอนจีบ เคอร์เซอร์อยู่ที่เดิมก่อนนิ้วเริ่มหุบ ไม่ส่ายตามปลายนิ้ว)", () -> rend.pinchLatch, () -> rend.pinchLatch = !rend.pinchLatch);
         s.cycle("↕", "วิธีเลื่อนด้วยสองนิ้ว", () -> rend.scrollAuto == 0 ? "ลากตามมือ" : rend.scrollAuto == 1 ? "เลื่อนเองจากกลางหน้าต่าง (เหมือนเมาส์กลาง)" : "เลื่อนเองจากจุดที่เริ่ม", () -> rend.scrollAuto = (rend.scrollAuto + 1) % 3);
         s.step("⏩", "ความเร็วเลื่อนสูงสุด (ยิ่งมืออยู่ห่างกลางยิ่งไว) หน่วย: หน้าต่างต่อวินาที", () -> String.format(java.util.Locale.US, "%.1f", rend.scrollSpd),
@@ -895,6 +898,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
             rend.ghostFlat = sp.getBoolean("flat", true);
             rend.artic = sp.getBoolean("artic", true);
             rend.tipFix = sp.getBoolean("tipfix", false);
+            rend.camOffMs = sp.getInt("camoff", 0);
             if (boot3d) h.mode = 1;                                    // the 3D hand is the hand of the app (the camera-pixel cut-out is the heavy, flickery one)
         } catch (Throwable ignored) { }
     }

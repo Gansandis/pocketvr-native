@@ -80,6 +80,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     }
     // camera picture timewarp: the picture is ~100 ms old when it is shown, so it is turned by how far the head has turned since it was taken
     public volatile boolean reproj = true;
+    public volatile int camOffMs = 0;                     // v3.282: extra time (ms, may be negative) added on top of the picture's age when it is turned to match the head: the camera's time stamp is the START of the picture, and the turn sensor has its own delay; set by hand in the settings so the windows stay still against the room while the head turns
     public volatile int camLagMs = 80;                    // used when the picture's own time cannot be trusted
     public volatile float camLagMeasured = 0f;            // how old the picture really is when shown (ms); 0 = not known
     private final Object rhLock = new Object();
@@ -3574,6 +3575,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 } else camLagMeasured = 0f;
             } catch (Throwable ignored) { camLagMeasured = 0f; }
             NvMotion mo2 = motion;
+            lagNs += (long) camOffMs * 1_000_000L;
             if (mo2 != null) lagNs += (long) (mo2.offMs * 1e6f);           // how much older the picture really is than its time says (found by NvLagTune, the camera against the turn sensor)
             frameRot = reproj ? rotBefore(System.nanoTime() - lagNs) : null;
         }
