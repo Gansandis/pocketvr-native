@@ -77,7 +77,7 @@ public class NvMotion {
 
     // calibration: walk a known 1 m sideways between calStart() and calEnd(); the assumed depth is then corrected to match
     // ---- turn history: the camera picture is a little old, so the turn must be the one from the moment it was taken ----
-    private static final int RN = 64;
+    private static final int RN = 512;                  // the turn sensor gives ~200 readings a second: 512 = 2.5 s back (64 was only 0.3 s, too short for the timing measurement)
     private final long[] rts = new long[RN];
     private final float[][] rms = new float[RN][];
     private int rhead = 0;
@@ -100,7 +100,9 @@ public class NvMotion {
     private final float[][] rotsAlt = new float[K + 1][];
     public volatile String how = "", size = "";
 
+    private volatile long newestNs = 0L;
     public synchronized void pushRot(long tsNs, float[] m) {
+        newestNs = tsNs;
         rhead = (rhead + 1) % RN;
         rts[rhead] = tsNs; rms[rhead] = m.clone();
     }
@@ -332,26 +334,52 @@ public class NvMotion {
         tune.add(sol[0], sol[1], (p1[0] - p0[0]) * k, (p1[1] - p0[1]) * k, used, clockMs());
     }
 
-    /** gives NvLagFit one pair of pictures: what the pixels moved (the sensor's answer plus the left-over) against what the sensor says for every possible extra delay */
+    /** a pair of pictures waiting until the turn sensor has caught up with the moments that have to be looked up (the sensor's readings reach us later than the picture) */
+    private static final class Pend { double mx, my; long prevAt, newAt; float tanH, tanV; }
+    private final java.util.ArrayDeque<Pend> pend = new java.util.ArrayDeque<>();
+    private int gCall = 0, gUsed = 0, gSol = 0, gDone = 0, gLate = 0;      // how many pairs got how far in this window (shown when it fails)
+    private static final long LOOK_AHEAD_NS = 110_000_000L;                 // the grid goes to -100 ms: that moment must already be known
+
     private void fitSample(float[] rn, float tanH, float tanV, float[] sol, int used) {
-        if (!autoOn || tune.on || used < 14 || lookPrevAt == 0L || lookNewAt == 0L || spanNs < 30_000_000L || spanNs > 600_000_000L) return;
-        if (Math.abs(sol[0]) > 0.05f || Math.abs(sol[1]) > 0.05f) return;           // a bad match, not a timing error
-        float[] p0 = new float[2], pp = new float[2];
+        if (!autoOn || tune.on) return;
+        gCall++;
+        if (used < 14 || lookPrevAt == 0L || lookNewAt == 0L || spanNs < 30_000_000L || spanNs > 600_000_000L) { fitTryFlush(tanH); return; }
+        gUsed++;
+        if (Math.abs(sol[0]) > 0.05f || Math.abs(sol[1]) > 0.05f) { fitTryFlush(tanH); return; }           // a bad match, not a timing error
+        gSol++;
+        float[] p0 = new float[2];
         if (!centreShift(rotPrev, rn, tanH, tanV, p0)) return;
-        double mx = p0[0] + sol[0], my = p0[1] + sol[1];
+        Pend q = new Pend();
+        q.mx = p0[0] + sol[0]; q.my = p0[1] + sol[1]; q.prevAt = lookPrevAt; q.newAt = lookNewAt; q.tanH = tanH; q.tanV = tanV;
+        pend.addLast(q);
+        while (pend.size() > 12) { pend.pollFirst(); gLate++; }
+        fitTryFlush(tanH);
+    }
+
+    private void fitTryFlush(float tanH) {
+        long newest = newestNs;
         double[] px = new double[NvLagFit.N], py = new double[NvLagFit.N];
-        for (int i = 0; i < NvLagFit.N; i++) {
-            long d = (long) (NvLagFit.tau(i) * 1e6);
-            float[] a = rotAt(lookPrevAt - d), b = rotAt(lookNewAt - d);
-            if (a == null || b == null || !centreShift(a, b, tanH, tanV, pp)) return;
-            px[i] = pp[0]; py[i] = pp[1];
+        float[] pp = new float[2];
+        java.util.Iterator<Pend> it = pend.iterator();
+        while (it.hasNext()) {
+            Pend q = it.next();
+            if (q.newAt + LOOK_AHEAD_NS > newest) continue;                  // the sensor has not told us about those moments yet: wait
+            it.remove();
+            boolean ok = true;
+            for (int i = 0; i < NvLagFit.N && ok; i++) {
+                long d = (long) (NvLagFit.tau(i) * 1e6);
+                float[] a = rotAt(q.prevAt - d), b = rotAt(q.newAt - d);
+                if (a == null || b == null || !centreShift(a, b, q.tanH, q.tanV, pp)) ok = false; else { px[i] = pp[0]; py[i] = pp[1]; }
+            }
+            if (!ok) { gLate++; continue; }
+            fit.add(q.mx, q.my, px, py);
+            gDone++;
         }
-        fit.add(mx, my, px, py);
         long now = clockMs();
         if (fitT0 == 0) fitT0 = now;
         if (now - fitT0 >= 10000) {
             boolean done = fitSolve(tanH);
-            if (done || now - fitT0 >= 30000) { fit.reset(); fitT0 = now; }
+            if (done || now - fitT0 >= 30000) { fit.reset(); fitT0 = now; gCall = gUsed = gSol = gDone = gLate = 0; }
         }
     }
 
@@ -360,7 +388,7 @@ public class NvMotion {
         NvLagFit.Result r = fit.solve();
         java.util.Locale L = java.util.Locale.US;
         if (!r.ok) {
-            autoNote = String.format(L, "เวลากล้องอัตโนมัติ %+.0f ms | รอบนี้วัดไม่ได้: %s", autoOffMs, r.why);
+            autoNote = String.format(L, "เวลากล้องอัตโนมัติ %+.0f ms | รอบนี้วัดไม่ได้: %s | คู่ภาพ: ตามได้ %d → จุดพอ %d → ไม่เพี้ยน %d → ครบ %d (หลุด %d) | จุดที่ตามได้ %d ใช้ได้ %d", autoOffMs, r.why, gCall, gUsed, gSol, gDone, gLate, tracked, usedN);
             return r.n >= 50;
         }
         fovScale = (float) r.scale;

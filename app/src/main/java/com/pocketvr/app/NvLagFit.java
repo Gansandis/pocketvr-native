@@ -6,7 +6,7 @@ package com.pocketvr.app;
  *
  * Every pair of pictures gives two things: M = how far the middle of the room moved in the picture (measured from the pixels), and P(t) = how far it SHOULD have moved
  * according to the turn sensor, when the sensor is read at the time t. If the sensor is read at the right time and the angle of view is right, M = P. So for each
- * possible extra delay t (-50 .. +150 ms) we ask how well  M = s * P(t)  fits over ALL the pairs of the last ten seconds (s is a free scale: the angle-of-view error).
+ * possible extra delay t (-100 .. +100 ms) we ask how well  M = s * P(t)  fits over ALL the pairs of the last ten seconds (s is a free scale: the angle-of-view error).
  * The delay with the smallest error is the answer. The same idea as finding the delay between two recordings by sliding one over the other; it does not need a
  * step-by-step correction loop, so it cannot run away.
  *
@@ -15,7 +15,7 @@ package com.pocketvr.app;
  */
 final class NvLagFit {
     static final int N = 21;
-    static final double T0 = -50.0, DT = 10.0;               // candidate extra delays in ms: -50, -40, ... +150
+    static final double T0 = -100.0, DT = 10.0;              // candidate extra delays in ms: -100, -90, ... +100
     static double tau(int i) { return T0 + DT * i; }
 
     private final double[] smp = new double[N], spp = new double[N];
