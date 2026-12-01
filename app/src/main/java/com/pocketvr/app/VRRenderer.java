@@ -1004,15 +1004,15 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             "  vec2 qf = vec2(uv.x*hs.y, uv.y);" +
             "  vec2 e0 = qf - h0.xy; float u0 = dot(e0, h0.zw), v0 = dot(e0, vec2(-h0.w, h0.z)); float c0 = clamp(v0/(0.45*hs.x), -1.0, 1.0); u0 += 0.03*hs.x*(1.0 - c0*c0);" +
             "  float fa0 = 1.0 - smoothstep(2.2*hs.x, 3.4*hs.x, length(e0));" +
-            "  float Pf = pm.x;" +
-            "  float ff = mix(smoothstep(-0.14*hs.x, -0.11*hs.x, u0), smoothstep(-0.40*hs.x, 0.04*hs.x, u0), pm.x)*fa0;" +
-            "  float cf = (1.0 - smoothstep(0.0, 0.025*hs.x, abs(u0 + 0.115*hs.x)))*(1.0 - pm.x);" +
+            "  float Pf = 1.0;" +
+            "  float ff = mix(smoothstep(-0.14*hs.x, -0.11*hs.x, u0), smoothstep(-0.40*hs.x, 0.04*hs.x, u0), 1.0)*fa0;" +
+            "  float cf = (1.0 - smoothstep(0.0, 0.025*hs.x, abs(u0 + 0.115*hs.x)))*(1.0 - 1.0);" +
             "  if (hs.z > 1.5) {" +
             "   vec2 e1 = qf - h1.xy; float u1 = dot(e1, h1.zw), v1 = dot(e1, vec2(-h1.w, h1.z)); float c1 = clamp(v1/(0.45*hs.x), -1.0, 1.0); u1 += 0.03*hs.x*(1.0 - c1*c1);" +
             "   float fa1 = 1.0 - smoothstep(2.2*hs.x, 3.4*hs.x, length(e1));" +
-            "   ff = max(ff, mix(smoothstep(-0.14*hs.x, -0.11*hs.x, u1), smoothstep(-0.40*hs.x, 0.04*hs.x, u1), pm.y)*fa1);" +
-            "   cf = max(cf, (1.0 - smoothstep(0.0, 0.025*hs.x, abs(u1 + 0.115*hs.x)))*(1.0 - pm.y));" +
-            "   if (length(e1) < length(e0)) Pf = pm.y;" +
+            "   ff = max(ff, mix(smoothstep(-0.14*hs.x, -0.11*hs.x, u1), smoothstep(-0.40*hs.x, 0.04*hs.x, u1), 1.0)*fa1);" +
+            "   cf = max(cf, (1.0 - smoothstep(0.0, 0.025*hs.x, abs(u1 + 0.115*hs.x)))*(1.0 - 1.0));" +
+            "   if (length(e1) < length(e0)) Pf = 1.0;" +
             "  }" +
             "  float insf = smoothstep(0.40, 0.62, mf);" +
             "  float lnf = 1.0 - smoothstep(0.03, 0.26, abs(mf-0.5));" +
@@ -1380,6 +1380,8 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             }
         }
         pfLastT = now;
+        if (r[0] >= 1) { pfHadT = now; pfDropLatched = false; }
+        else if (pfHadT > 0 && !pfDropLatched && now - pfHadT < 200) { pfDrop++; pfDropLatched = true; }       // a hand that was there a moment ago is gone: counted as a drop
         if (r[0] >= 1) {
             if (newAnswer) pfNew++;
             if (pfA < pfAge.length) pfAge[pfA++] = Math.max(0, now - handT);      // how old the picture the hand was found in is, at the moment it is shown (camera + model + waiting)
@@ -1402,9 +1404,25 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 pfLowSec = (pfN / sec) < 45f ? pfLowSec + 1 : 0;
                 if (dp != null) dp.slow = pfLowSec >= 3;
             }
+            // v3.281: the last minute in numbers, so a "now and then" stutter / flicker can be counted and matched with garbage collection
+            try {
+                int gcN = Integer.parseInt(android.os.Debug.getRuntimeStat("art.gc.gc-count")), gcT = Integer.parseInt(android.os.Debug.getRuntimeStat("art.gc.gc-time"));
+                if (pfGc0 >= 0) { pfGcN += gcN - pfGc0; pfGcT += gcT - pfGcT0; }
+                pfGc0 = gcN; pfGcT0 = gcT;
+            } catch (Throwable ignored) { }
+            pfStall += pfSlow50;
+            if (pf60T == 0) pf60T = now;
+            if (now - pf60T >= 60000) {
+                pf60 = String.format(java.util.Locale.US, "นาทีที่แล้ว: กระตุก>50ms %d ครั้ง | เก็บขยะแรม %d ครั้ง (%d ms) | มือหลุด %d ครั้ง", pfStall, pfGcN, pfGcT, pfDrop);
+                pfStall = 0; pfGcN = 0; pfGcT = 0; pfDrop = 0; pf60T = now;
+            }
             pfN = 0; pfA = 0; pfNew = 0; pfSlow33 = 0; pfSlow50 = 0; pfWinT = now;
         }
     }
+    public volatile String pf60 = "";
+    private int pfGc0 = -1, pfGcT0 = 0, pfGcN = 0, pfGcT = 0, pfStall = 0, pfDrop = 0;
+    private long pf60T = 0, pfHadT = 0;
+    private boolean pfDropLatched = false;
 
     private void predictNow(long now) {
         float[] r = cam.result;
