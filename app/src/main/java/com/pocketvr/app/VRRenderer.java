@@ -293,7 +293,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
 
     private void computeProj() {
         float aspect = (float) sceneW / Math.max(1, sceneH);
-        float hf = Math.max(0.8f, Math.min(1.9f, cam.hFov));
+        float hf = Math.max(0.8f, Math.min(1.9f, cam.fovEff()));
         tanH = (float) Math.tan(hf / 2f);
         tanV = tanH / aspect;
         winZoom = 1f;

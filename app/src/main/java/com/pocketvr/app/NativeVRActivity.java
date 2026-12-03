@@ -269,8 +269,8 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 if (!rigSaved && cam.rig.isLearned()) saveRig();                  // the hand has just been learned: keep it
                 if (motion != null && motion.enabled) menu.markDirty();      // so the numbers on the walk-around button stay fresh
                 if (hudOn) {
-                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.284 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
-                            f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.pf60.isEmpty() ? "" : "\n" + rend.pf60) + (motion != null && motion.autoOn && !motion.autoNote.isEmpty() ? "\n" + motion.autoNote : "") + (rend.profDbg.isEmpty() ? "" : "\n" + rend.profDbg) + (benchTxt.isEmpty() ? "" : "\n" + benchTxt) + (depth != null && depth.on && !depth.status.isEmpty() ? "\n" + depth.status : "") + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
+                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v3.286 | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
+                            f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.pf60.isEmpty() ? "" : "\n" + rend.pf60) + (motion != null && motion.autoOn && !motion.autoNote.isEmpty() ? "\n" + motion.autoNote : "") + (marker != null && marker.on && !marker.status.isEmpty() ? "\n" + marker.status : "") + (rend.profDbg.isEmpty() ? "" : "\n" + rend.profDbg) + (benchTxt.isEmpty() ? "" : "\n" + benchTxt) + (depth != null && depth.on && !depth.status.isEmpty() ? "\n" + depth.status : "") + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
                 } else hud.setText("");
             }
             ui.postDelayed(this, 500);
@@ -418,6 +418,8 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         motion = new NvMotion();
         motion.rot = () -> rend.rotCopy();
         cam.motion = motion;
+        marker = new NvMarkerTrack();
+        cam.marker = marker;
         rend.motion = motion;
         loadPrefs();
         try { NvShizuku.init(); } catch (Throwable ignored) { }
@@ -802,6 +804,19 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         s.step("📐", "สเกลมุมมองของหน้าต่าง (ให้หน้าต่างติดห้องตอนหันหัว: 1.00 = ตามกล้อง, น้อยลง = หน้าต่างขยับตามห้องมากขึ้น)", () -> String.format(java.util.Locale.US, "%.2f", rend.uiFov),
                 () -> rend.uiFov = Math.max(0.5f, Math.round((rend.uiFov - 0.03f) * 100f) / 100f),
                 () -> rend.uiFov = Math.min(1.2f, Math.round((rend.uiFov + 0.03f) * 100f) / 100f));
+        s.toggle("🔲", "ตรวจมาร์กเกอร์ ArUco (ทดลอง: ตอนนี้แค่บอกรหัส ระยะ และมุมบน HUD ยังไม่ผูกกับหน้าต่าง)", () -> marker.on, () -> { marker.on = !marker.on; saveMarker(); });
+        s.step("🔲", "ขนาดจริงของมาร์กเกอร์ (ด้านดำถึงดำ วัดด้วยไม้บรรทัด)", () -> String.format("%.0f ซม.", marker.sizeCm),
+                () -> { marker.sizeCm = Math.max(5f, marker.sizeCm - 1f); saveMarker(); }, () -> { marker.sizeCm = Math.min(60f, marker.sizeCm + 1f); saveMarker(); });
+        s.step("🔲", "ระยะที่วางมาร์กเกอร์จริงตอนวัดมุมกล้อง (วัดจากกล้องมือถือถึงแผ่น)", () -> String.format("%.0f ซม.", marker.trueDistCm),
+                () -> { marker.trueDistCm = Math.max(30f, marker.trueDistCm - 10f); saveMarker(); }, () -> { marker.trueDistCm = Math.min(400f, marker.trueDistCm + 10f); saveMarker(); });
+        s.step("📷", "มุมกล้องที่ใช้วาด (ถ้าหันหัวแล้วหน้าต่างไหลตามสัดส่วนการหัน ลองตั้งตามที่วัดได้บน HUD)", () -> cam.fovOverrideDeg > 0 ? String.format("%.0f°", cam.fovOverrideDeg) : String.format("ตามเครื่อง %.0f°", Math.toDegrees(cam.hFov)),
+                () -> { float v = cam.fovOverrideDeg > 0 ? cam.fovOverrideDeg : (float) Math.toDegrees(cam.hFov); cam.fovOverrideDeg = Math.max(30f, Math.round(v) - 1f); saveCamFov(); },
+                () -> { float v = cam.fovOverrideDeg > 0 ? cam.fovOverrideDeg : (float) Math.toDegrees(cam.hFov); cam.fovOverrideDeg = Math.min(110f, Math.round(v) + 1f); saveCamFov(); });
+        s.action("📷", "ตั้งมุมกล้องตามค่าที่ตัววัดได้ล่าสุด (บรรทัด 'มุมกล้องจากการวัด' บน HUD) หรือกลับเป็นตามเครื่อง", "ใช้ค่าที่วัดได้", () -> runOnUiThread(() -> {
+            float e = motion != null ? motion.fovEstDeg : 0f;
+            if (e > 30f && e < 110f) cam.fovOverrideDeg = Math.round(e); else cam.fovOverrideDeg = 0f;
+            saveCamFov();
+        }));
         s.toggle("🔁", "วัดเวลาภาพกล้องกับเซนเซอร์หมุนเองทุก 10 วินาที (แค่หันหัวตามปกติ ไม่ต้องกดอะไร จำค่าไว้ในเครื่อง)", () -> motion.autoOn, () -> { motion.autoOn = !motion.autoOn; motion.autoSeq++; });
         s.toggle("⏲", "จูนเวลากล้อง-ไจโรเอง (ลองใช้ — ปิดไว้ก่อน: ยังไม่นิ่งบนเครื่องจริง)", () -> motion.tune.on, () -> { motion.tune.on = !motion.tune.on; if (motion.tune.on) motion.tune.reset(); else motion.offMs = 0f; });
         s.step("👁", "แก้ภาพซ้อน (ขยับเข้าหาจมูก)", () -> String.format("%.2f", rend.eyeShift),
@@ -901,6 +916,8 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
             rend.artic = sp.getBoolean("artic", true);
             rend.tipFix = sp.getBoolean("tipfix", false);
             rend.camOffMs = sp.getInt("camoff", 0);
+            cam.fovOverrideDeg = Math.max(0f, Math.min(110f, sp.getFloat("camFov", 0f)));
+            if (marker != null) { marker.on = sp.getBoolean("mkOn", false); marker.sizeCm = Math.max(5f, Math.min(60f, sp.getFloat("mkCm", 15f))); marker.trueDistCm = Math.max(30f, Math.min(400f, sp.getFloat("mkDist", 100f))); }
             if (motion != null) { motion.autoOffMs = Math.max(-60f, Math.min(120f, sp.getFloat("camAuto", 0f))); motion.autoOn = sp.getBoolean("camAutoOn", true); autoSavedSeq = motion.autoSeq; }
             if (boot3d) h.mode = 1;                                    // the 3D hand is the hand of the app (the camera-pixel cut-out is the heavy, flickery one)
         } catch (Throwable ignored) { }
@@ -975,6 +992,9 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         } catch (Throwable ignored) { }
     }
 
+    private void saveCamFov() { try { getSharedPreferences("pvr_3d", MODE_PRIVATE).edit().putFloat("camFov", cam.fovOverrideDeg).apply(); } catch (Throwable ignored) { } }
+    private NvMarkerTrack marker;
+    private void saveMarker() { try { getSharedPreferences("pvr_3d", MODE_PRIVATE).edit().putBoolean("mkOn", marker.on).putFloat("mkCm", marker.sizeCm).putFloat("mkDist", marker.trueDistCm).apply(); } catch (Throwable ignored) { } }
     private int autoSavedSeq = 0;
     private void saveAutoLag() {                    // the picture's delay measured by itself (NvLagFit): kept on the phone, it is the same every time
         NvMotion m = motion;

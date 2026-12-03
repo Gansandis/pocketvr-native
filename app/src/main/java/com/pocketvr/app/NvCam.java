@@ -400,6 +400,21 @@ public class NvCam {
     private android.hardware.display.DisplayManager.DisplayListener dispLis;
 
     // look at how the picture inside the hand's box moved since the last frame (see NvFlow)
+    /** hands the grey (Y) plane to the marker thread, at most a few times a second; nothing is made new for it, the thread's own buffer is filled */
+    private void feedMarker(NvMarkerTrack mk, Image img, long nowMs) {
+        int w = img.getWidth(), h = img.getHeight();
+        byte[] dst = mk.borrow(w, h, nowMs);
+        if (dst == null) return;
+        try {
+            Image.Plane pl = img.getPlanes()[0];
+            java.nio.ByteBuffer b = pl.getBuffer().duplicate();
+            int rs = pl.getRowStride(), ps = pl.getPixelStride();
+            if (ps == 1) { for (int y = 0; y < h; y++) { b.position(y * rs); b.get(dst, y * w, w); } }
+            else { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) dst[y * w + x] = b.get(y * rs + x * ps); }
+            mk.submit(w, h, Math.tan(fovEff() / 2.0));
+        } catch (Throwable t) { mk.cancel(); }
+    }
+
     private void feedFlow(Image img, long now) {
         float[] rr = result;
         float[] pts = null, tips = null;
@@ -466,7 +481,10 @@ public class NvCam {
     }
     public volatile float camFps = 0, detHz = 0, convMs = 0;
     public volatile float hFov = 1.15f;           // horizontal field of view of the camera, radians
+    public volatile float fovOverrideDeg = 0f;     // v3.285: 0 = as the phone reports it; otherwise this (degrees), e.g. the angle NvMotion measured from the picture against the turn sensor
+    public float fovEff() { float o = fovOverrideDeg; return o > 20f && o < 130f ? (float) Math.toRadians(o) : hFov; }
     public volatile NvMotion motion;
+    public volatile NvMarkerTrack marker;          // v3.286: reads ArUco markers from the grey picture, on its own thread (null/off = no work at all)
     public volatile NvDepth depth;                 // v3.274: depth from the camera picture (experimental), fed from the same picture as the hand model
     public volatile long detPaceMs = 0;
     public volatile int ecoMode = 0;              // 0 cool, 1 warm, 2 hot (set by the activity): when warm, the hand is looked for less often WHILE IT IS STILL (it is tracked by the picture's motion in between)
@@ -688,7 +706,9 @@ public class NvCam {
             if (camT0 == 0) camT0 = now;
             if (now - camT0 >= 1000) { camFps = camCount * 1000f / (now - camT0); camCount = 0; camT0 = now; }
             NvMotion mo = motion;
-            if (mo != null && mo.wanted()) { try { mo.hands = result; mo.feed(img, hFov); } catch (Throwable t) { mo.err = String.valueOf(t); } }
+            if (mo != null && mo.wanted()) { try { mo.hands = result; mo.feed(img, fovEff()); } catch (Throwable t) { mo.err = String.valueOf(t); } }
+            NvMarkerTrack mk = marker;
+            if (mk != null && mk.on) feedMarker(mk, img, now);
             if (flowOn) { try { feedFlow(img, now); } catch (Throwable t) { flowOk = false; } } else flowOk = false;
             float[] rr = result;
             if (rr != null && rr.length > 0 && rr[0] >= 1) lastSeenHand = now;
