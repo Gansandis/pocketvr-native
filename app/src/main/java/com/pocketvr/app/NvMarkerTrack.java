@@ -11,7 +11,7 @@ import java.util.Locale;
  */
 final class NvMarkerTrack {
     public volatile boolean on = false;
-    public volatile float sizeCm = 15f;            // the marker's side, black border to black border
+    public volatile float sizeCm = 12.7f;            // the marker's side, black border to black border
     public volatile float trueDistCm = 100f;       // where the marker really is, when the person measures the camera's field of view
     public volatile String status = "";
     public volatile int seenId = -1;               // the nearest marker seen in the last second (-1 none)
@@ -72,7 +72,7 @@ final class NvMarkerTrack {
         for (int i = 0; i < tot; i++) if (hist[i]) found++;
         if (hits.isEmpty()) {
             if (now - lastSeen > 1000) seenId = -1;
-            status = String.format(L, "มาร์กเกอร์ (ขนาดที่ตั้ง %.0f ซม.): ไม่เจอ | จับได้ %d/%d รอบ | %.0f ms%s", sizeCm, found, tot, runMs, err);
+            status = String.format(L, "มาร์กเกอร์ (ขนาดที่ตั้ง %.1f ซม.): ไม่เจอ | จับได้ %d/%d รอบ | %.0f ms%s", sizeCm, found, tot, runMs, err);
             return;
         }
         NvMarker.Hit best = hits.get(0);

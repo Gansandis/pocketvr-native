@@ -240,16 +240,25 @@ final class NvMarker {
         double thr = otsu(cell);
         // the border: all dark
         for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) if ((i == 0 || j == 0 || i == 5 || j == 5) && cell[i][j] >= thr) return null;
-        // the white margin around the marker: a square found INSIDE a bigger black pattern has none
+        // the white margin around the marker: a square found INSIDE a bigger black pattern has none. A home print often has a thin margin on one side
+        // (or the table behind the paper is dark), so three of the four sides being light is enough.
         {
-            double qs = 0; int qn = 0;
-            for (int k = 0; k < 24; k++) {
-                double a = (k % 6 + 0.5), u, v;
-                switch (k / 6) { case 0: u = a; v = -0.55; break; case 1: u = 6.55; v = a; break; case 2: u = a; v = 6.55; break; default: u = -0.55; v = a; }
-                double dn = H[6] * u + H[7] * v + 1;
-                qs += bil(g, w, h, (H[0] * u + H[1] * v + H[2]) / dn, (H[3] * u + H[4] * v + H[5]) / dn); qn++;
+            int lightSides = 0;
+            for (int side = 0; side < 4; side++) {
+                double best = 0;
+                for (int ring = 0; ring < 2; ring++) {                    // just outside (a thin print margin) and a little further (a blurred small marker)
+                    double off = ring == 0 ? 0.22 : 0.5, qs = 0;
+                    for (int k = 0; k < 6; k++) {
+                        double a = k + 0.5, u, v;
+                        switch (side) { case 0: u = a; v = -off; break; case 1: u = 6 + off; v = a; break; case 2: u = a; v = 6 + off; break; default: u = -off; v = a; }
+                        double dn = H[6] * u + H[7] * v + 1;
+                        qs += bil(g, w, h, (H[0] * u + H[1] * v + H[2]) / dn, (H[3] * u + H[4] * v + H[5]) / dn);
+                    }
+                    best = Math.max(best, qs / 6);
+                }
+                if (best >= thr + 0.1 * (hi - thr)) lightSides++;
             }
-            if (qs / qn < thr + 0.15 * (hi - thr)) return null;
+            if (lightSides < 3) return null;
         }
         int[][] bit = new int[4][4];
         for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) bit[i][j] = cell[i + 1][j + 1] >= thr ? 1 : 0;
