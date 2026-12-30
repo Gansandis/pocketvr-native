@@ -50,11 +50,6 @@
         <!-- SHIZUKU-END -->
 
         <activity
-            android:name=".MainActivity"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density|fontScale" />
-        <activity
             android:name=".NativeVRActivity"
             android:exported="true"
             android:screenOrientation="sensorLandscape"

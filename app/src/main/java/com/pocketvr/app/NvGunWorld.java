@@ -26,7 +26,7 @@ public final class NvGunWorld implements NvGameWorld {
     public boolean sceneryOn = true;                 // draw a floor, a grid and some pillars (they are what makes walking visible)
     public float arenaR = 12f;                       // how far from where the game began you may walk (metres)
 
-    private final NvGunGfx g = new NvGunGfx();
+    private final Nv3D g = new Nv3D();
     private final float[] vp = new float[16], mon = new float[16], t1 = new float[16], t2 = new float[16], tmp = new float[16];
     private float[] curVP = vp;
     private float al = 1f;                           // alpha of the part being drawn
@@ -219,7 +219,7 @@ public final class NvGunWorld implements NvGameWorld {
 
     // ================= drawing =================
     /** one part of a model: moved by (tx,ty,tz), turned (degrees) about X, Y, Z, scaled by (sx,sy,sz) (half sizes of the unit solids) */
-    private void part(NvGunGfx.Mesh mesh, float tx, float ty, float tz, float rotX, float rotY, float rotZ, float sx, float sy, float sz, int color, float flash) {
+    private void part(Nv3D.Mesh mesh, float tx, float ty, float tz, float rotX, float rotY, float rotZ, float sx, float sy, float sz, int color, float flash) {
         System.arraycopy(mon, 0, t1, 0, 16);
         Matrix.translateM(t1, 0, tx, ty, tz);
         if (rotZ != 0f) Matrix.rotateM(t1, 0, rotZ, 0f, 0f, 1f);
@@ -373,7 +373,7 @@ public final class NvGunWorld implements NvGameWorld {
         }
     }
 
-    private void solid(NvGunGfx.Mesh m, float x, float y, float z, float sx, float sy, float sz, int color, float dx, float dy, float dz) {
+    private void solid(Nv3D.Mesh m, float x, float y, float z, float sx, float sy, float sz, int color, float dx, float dy, float dz) {
         Matrix.setIdentityM(mon, 0);
         Matrix.translateM(mon, 0, x - dx, y - dy, z - dz);
         part(m, 0, 0, 0, 0, 0, 0, sx, sy, sz, color, 0f);

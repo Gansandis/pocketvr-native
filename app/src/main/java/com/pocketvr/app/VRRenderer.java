@@ -179,7 +179,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         rotView = o;
     }
     public float[] rotCopy() { return rotNow; }
-    public volatile NvMotion motion;
+    public volatile NvPcLink pcLink;
     private final float[] tE = new float[16], tF = new float[16];
     private void shiftBy(Win w, float[] m, float ux, float uy, float uz) {   // the user is at (ux,uy,uz); the window was set up at its base
         android.opengl.Matrix.setIdentityM(tE, 0);
@@ -424,14 +424,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     public volatile boolean neck = false;                   // the eyes sit in front of the neck: turning the head also moves the eyes a little (gives depth to the windows)
     private float mux = 0, muy = 0, muz = 0, hpx = 0, hpy = 0, hpz = 0;
     private void smoothUser() {
-        NvMotion mo = motion;
-        if (mo != null && mo.enabled) {
-            // dead zone: the held position only follows when the tracked position is more than 2.5 cm away from it, so small jitter in the tracking never moves the windows
-            float dx = mo.px - hpx, dy = mo.py - hpy, dz = mo.pz - hpz, dl = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (dl > 0.025f) { float g = (1f - 0.025f / dl) * 0.2f; hpx += dx * g; hpy += dy * g; hpz += dz * g; }
-            mux += (hpx - mux) * 0.12f; muy += (hpy - muy) * 0.12f; muz += (hpz - muz) * 0.12f;
-        }
-        else { mux = muy = muz = hpx = hpy = hpz = 0f; }
+        mux = muy = muz = hpx = hpy = hpz = 0f;
         float nx = 0f, ny = 0f, nz = 0f;
         float[] rn = rotView;
         if (neck && rn != null) {
@@ -912,20 +905,9 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glDisable(GLES20.GL_DITHER);                // no dithering: a little less work for every pixel
         panoTex = 0; panoOn = false;
         for (Win w : wins) if (w.c instanceof NvVideo) ((NvVideo) w.c).glLost();
-        progDepth = prog(
-            "attribute vec2 p; uniform float zs; varying vec2 pp; void main(){ gl_Position=vec4(p*zs,0.,1.); pp=p; }",
-            "precision mediump float; uniform sampler2D dt; uniform float rf; uniform float op; uniform vec2 px; uniform float wp; uniform mat3 dm; uniform vec2 tn; varying vec2 pp;" +
-            "vec3 turbo(float x){ x=clamp(x,0.,1.); vec3 c=vec3(0.13572138,0.09140261,0.10667330)+x*(vec3(4.61539260,2.19418839,12.64194608)+x*(vec3(-42.66032258,4.84296658,-60.58204836)+x*(vec3(132.13108234,-14.18503333,110.36276771)+x*(vec3(-152.94239396,4.27729857,-89.90310912)+x*vec3(59.28637943,2.82956604,27.34824973))))); return clamp(c,0.,1.); }" +
-            "void main(){ vec2 q=pp;" +
-            " if(wp>0.5){ vec3 d=dm*vec3(pp.x*tn.x,pp.y*tn.y,-1.); if(d.z>-0.02){ gl_FragColor=vec4(0.); return; } q=vec2(d.x/(-d.z)/tn.x, d.y/(-d.z)/tn.y); }" +     // the map was made from a picture taken a moment ago: it is turned by the head's turn since then, so it stays on the room
-            " if(abs(q.x)>1. || abs(q.y)>1.){ gl_FragColor=vec4(0.); return; }" +
-            " vec2 uv=vec2(q.x*0.5+0.5, 0.5-q.y*0.5); if(rf>0.5) uv=1.-uv;" +
-            " float v=texture2D(dt,uv).r;" +
-            " float gx=texture2D(dt,uv+vec2(px.x,0.)).r-texture2D(dt,uv-vec2(px.x,0.)).r, gy=texture2D(dt,uv+vec2(0.,px.y)).r-texture2D(dt,uv-vec2(0.,px.y)).r;" +
-            " vec3 n=normalize(vec3(-gx*6., -gy*6., 1.)); float sh=0.55+0.6*dot(n, normalize(vec3(-0.4,0.5,0.8)));" +
-            " float iso=1.-smoothstep(0.0,0.10,abs(fract(v*12.)-0.5)*2.);" +                        // thin lines at equal distances: the bumps and dents show as bends in them
-            " vec3 c=turbo(v)*sh; c=mix(c, c*0.45, iso*0.6);" +
-            " gl_FragColor=vec4(c*op, op); }");
+        progPc = prog(
+            "attribute vec2 p; varying vec2 uv; void main(){ gl_Position=vec4(p,0.,1.); uv=vec2(p.x*0.5+0.5, 0.5-p.y*0.5); }",
+            "precision mediump float; uniform sampler2D tex; varying vec2 uv; void main(){ gl_FragColor=texture2D(tex,uv); }");
         progCam = prog(
             "attribute vec2 p; uniform float zs; varying vec2 pp; void main(){ gl_Position=vec4(p*zs,0.,1.); pp=p; }",
             "#extension GL_OES_EGL_image_external : require\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
@@ -1170,7 +1152,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 " gl_FragColor=vec4(cov);\n" +
                 "}\n");
         triBuf = fb(4096);
-        lutTex = 0; maskW = 0; maskFbo[0] = 0; maskTex[0] = 0; refFbo[0] = 0; refTex[0] = 0; depthTex[0] = 0; depthSeq = -1;
+        lutTex = 0; maskW = 0; maskFbo[0] = 0; maskTex[0] = 0; refFbo[0] = 0; refTex[0] = 0; pcTex[0] = 0; pcTexSeq = -1;
         progPanel = prog(
             "attribute vec2 p; uniform mat4 mvp; uniform vec2 hs; varying vec2 uv; void main(){ gl_Position=mvp*vec4(p*hs,0.,1.); uv=vec2(p.x*0.5+0.5, 0.5-p.y*0.5); }",
             "precision mediump float; uniform sampler2D tex; uniform float al; varying vec2 uv; void main(){ gl_FragColor=texture2D(tex,uv)*al; }");
@@ -1401,10 +1383,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 am /= pfA; ap = c[Math.min(pfA - 1, (int) (pfA * 0.95f))]; ax = c[pfA - 1];
             }
             perfDbg = String.format(java.util.Locale.US, "วัด: เฟรม %.0f/วิ ห่างสุด %.0f p95 %.0f ms (>33ms %d, >50ms %d) | ข้อมูลมืออายุ เฉลี่ย %.0f p95 %.0f สูงสุด %.0f ms | โมเดลตอบ %.0f Hz", pfN / sec, mx, p95, pfSlow33, pfSlow50, am, ap, ax, pfNew / sec);
-            {   NvDepth dp = cam.depth;                                           // the depth network gives way while the screen is slow
-                pfLowSec = (pfN / sec) < 45f ? pfLowSec + 1 : 0;
-                if (dp != null) dp.slow = pfLowSec >= 3;
-            }
+            pfLowSec = (pfN / sec) < 45f ? pfLowSec + 1 : 0;
             // v3.281: the last minute in numbers, so a "now and then" stutter / flicker can be counted and matched with garbage collection
             try {
                 int gcN = Integer.parseInt(android.os.Debug.getRuntimeStat("art.gc.gc-count")), gcT = Integer.parseInt(android.os.Debug.getRuntimeStat("art.gc.gc-time"));
@@ -2576,7 +2555,6 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             target.ghost = false; target.confT0 = System.nanoTime(); holdPop(cnx, cny, false);
         }
         if (gripWin != null && pinching && !prevPinch) {
-            if (motion != null && motion.enabled) rebase(gripWin, sux, suy, suz);
             dragWin = gripWin; resizing = true; dragEdgeKind = edgeWin == gripWin ? edgeKind : 0;
             dnx = tnx; dny = tny;
             rayYaw = (float) Math.toDegrees(Math.atan(dnx * tanHc)); rayPitch = (float) Math.toDegrees(Math.atan(dny * tanVc));
@@ -2587,7 +2565,6 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         }
         Win gwin = (target != null && target.c.handleRecent()) ? target : ((barWin != null && barReg == 6) ? barWin : edgeMove);
         if (gwin != null && pinching && !prevPinch) {      // grabbed the bar under a window
-            if (motion != null && motion.enabled) rebase(gwin, sux, suy, suz);
             dragWin = gwin; dragEdgeKind = gwin == edgeMove ? edgeKind : 0; dragMoveOnly = fistGrabOn && gwin == edgeMove;
             dnx = tnx; dny = tny;
             float gy = (float) Math.toDegrees(Math.atan(dnx * tanHc)), gp = (float) Math.toDegrees(Math.atan(dny * tanVc));
@@ -3361,55 +3338,35 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     }
 
     // ---- soft-edged lines and dots: every stroke is a small quad whose edge fades over ~1.5 px, so nothing looks jagged ----
-    private float[] depthRot = null;
-    private int progDepth; private final int[] depthTex = new int[1]; private int depthSeq = -1;
-    /** v3.274: the depth map (cam.depth) over the camera picture: colour = distance (near = warm), shading + thin lines = bumps and dents */
-    private void drawDepthOverlay() {
-        NvDepth dp = cam.depth;
-        if (dp == null || !dp.on || progDepth == 0) return;
-        byte[] t = dp.tex; int seq = dp.texSeq;
-        if (t == null || t.length != NvDepth.N * NvDepth.N) return;
-        if (depthTex[0] == 0) {
-            GLES20.glGenTextures(1, depthTex, 0);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTex[0]);
+    private int progPc; private final int[] pcTex = new int[1]; private int pcTexSeq = -1;
+    /** v4.0: draws the full-screen PC-rendered VR frame inside fbo[0] so stereo/lens-warp apply automatically */
+    private boolean drawPcFrame() {
+        NvPcLink pc = pcLink;
+        if (pc == null || !pc.hasFrame() || progPc == 0) return false;
+        int seq = pc.getFrameSeq();
+        if (pcTex[0] == 0) {
+            GLES20.glGenTextures(1, pcTex, 0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pcTex[0]);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
         }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTex[0]);
-        if (seq != depthSeq) {
-            GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
-            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, NvDepth.N, NvDepth.N, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, java.nio.ByteBuffer.wrap(t));
-            depthSeq = seq;
-            float[] rb = rotBefore(dp.texCapNs - (long) (camLagMs * 1_000_000L));
-            depthRot = rb == null ? null : rb.clone();
-        }
-        GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-        GLES20.glUseProgram(progDepth);
-        GLES20.glUniform1i(ul(progDepth, "dt"), 0);
-        GLES20.glUniform1f(ul(progDepth, "zs"), camScale);
-        GLES20.glUniform1f(ul(progDepth, "rf"), rot180 ? 1f : 0f);
-        GLES20.glUniform1f(ul(progDepth, "op"), Math.max(0.1f, Math.min(0.95f, dp.opacity)));
-        GLES20.glUniform2f(ul(progDepth, "px"), 1f / NvDepth.N, 1f / NvDepth.N);
-        {
-            float[] fr = depthRot, rn0 = rotView;
-            boolean wp = reproj && fr != null && rn0 != null;
-            if (wp) {
-                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) {
-                    float sum = 0f;
-                    for (int k = 0; k < 3; k++) sum += fr[k * 4 + i] * rn0[k * 4 + j];
-                    dm3[j * 3 + i] = sum;
-                }
-                GLES20.glUniformMatrix3fv(ul(progDepth, "dm"), 1, false, dm3, 0);
-                GLES20.glUniform2f(ul(progDepth, "tn"), tanH, tanV);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pcTex[0]);
+        if (seq != pcTexSeq) {
+            android.graphics.Bitmap b = pc.copyLatestFrame();
+            if (b != null) {
+                android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
+                b.recycle();
+                pcTexSeq = seq;
             }
-            GLES20.glUniform1f(ul(progDepth, "wp"), wp ? 1f : 0f);
         }
-        drawQuad(progDepth);
         GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glUseProgram(progPc);
+        GLES20.glUniform1i(ul(progPc, "tex"), 0);
+        drawQuad(progPc);
+        return true;
     }
 
     private int progAA;
@@ -3574,9 +3531,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                     lagNs = age;                                   // this very picture's own age: smoothing it would only add the jitter of when the screen happened to pick it up
                 } else camLagMeasured = 0f;
             } catch (Throwable ignored) { camLagMeasured = 0f; }
-            NvMotion mo2 = motion;
             lagNs += (long) camOffMs * 1_000_000L;
-            if (mo2 != null) lagNs += (long) (mo2.offMs * 1e6f);           // how much older the picture really is than its time says (found by NvLagTune, the camera against the turn sensor)
             frameRot = reproj ? rotBefore(System.nanoTime() - lagNs) : null;
         }
         int pc = panoCmd;
@@ -3638,7 +3593,9 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         GLES20.glClearColor(0f, 0f, 0f, 1f);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);         // always start clean: the GPU then does not have to load last frame's picture back in
-        if (panoOn && panoTex != 0) {
+        if (drawPcFrame()) {
+            // PC-offload VR frame fills the scene; stereo split & lens distortion run below via progFin
+        } else if (panoOn && panoTex != 0) {
             float[] m = rotView;
             rm3[0] = m[0]; rm3[1] = m[1]; rm3[2] = m[2]; rm3[3] = m[4]; rm3[4] = m[5]; rm3[5] = m[6]; rm3[6] = m[8]; rm3[7] = m[9]; rm3[8] = m[10];
             GLES20.glUseProgram(progPano);
@@ -3664,7 +3621,6 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         } else {
         drawCamera(false);
-        try { drawDepthOverlay(); } catch (Throwable ignored) { }
         }
         pmark(2);
         draw3D();
