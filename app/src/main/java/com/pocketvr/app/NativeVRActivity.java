@@ -22,6 +22,10 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
     private VRRenderer rend;
     private NvCam cam;
     private NvPcLink pcLink;
+    private NvLanHost lanHost;
+    private NvLauncher launcher;
+    private android.widget.Button modeBtn;
+    private volatile int activeMode = NvLauncher.MODE_STANDALONE;
     private volatile String benchTxt = "";
     private boolean benching = false;
 
@@ -189,6 +193,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                     rend.setRotation(out);
                 } else rend.setRotation(m);
                 if (pcLink != null && pcLink.connected) pcLink.sendPose(rend.rotCopy());
+                if (lanHost != null && lanHost.active) lanHost.updatePose(rend.rotCopy());
             } catch (Throwable ignored) { }
         }
         @Override public void onAccuracyChanged(android.hardware.Sensor s, int acc) { }
@@ -258,8 +263,8 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 savePrefsIfChanged();
                 if (!rigSaved && cam.rig.isLearned()) saveRig();                  // the hand has just been learned: keep it
                 if (hudOn) {
-                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v4.0-pc | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
-                            f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + (pcLink != null && pcLink.active ? "\n🖥 " + pcLink.status : "") + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.pf60.isEmpty() ? "" : "\n" + rend.pf60) + (rend.profDbg.isEmpty() ? "" : "\n" + rend.profDbg) + (benchTxt.isEmpty() ? "" : "\n" + benchTxt) + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
+                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v4.1-lan | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
+                            f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + (pcLink != null && pcLink.active ? "\n🖥 " + pcLink.status : "") + (lanHost != null && lanHost.active ? "\n📡 " + lanHost.status : "") + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.pf60.isEmpty() ? "" : "\n" + rend.pf60) + (rend.profDbg.isEmpty() ? "" : "\n" + rend.profDbg) + (benchTxt.isEmpty() ? "" : "\n" + benchTxt) + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
                 } else hud.setText("");
             }
             ui.postDelayed(this, 500);
@@ -369,6 +374,15 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         cam = new NvCam(this, hands, this);
         pcLink = new NvPcLink();
         cam.pcLink = pcLink;
+        lanHost = new NvLanHost();
+        cam.lanHost = lanHost;
+        lanHost.listener = action -> runOnUiThread(() -> {
+            if ("recenter".equals(action)) rend.recenter = true;
+            else if ("stereo".equals(action)) rend.stereo = !rend.stereo;
+            else if ("hud".equals(action)) hudOn = !hudOn;
+            else if ("mode_standalone".equals(action)) applyRunMode(NvLauncher.MODE_STANDALONE, pcLink.useUsb, pcLink.manualHost, rend.stereo);
+            else if ("mode_pc".equals(action)) applyRunMode(NvLauncher.MODE_PC_LINK, pcLink.useUsb, pcLink.manualHost, rend.stereo);
+        });
         cam.detPaceMs = 0;
         rend = new VRRenderer(this, cam);
         rend.onKeysBtn = w -> {                                              // the keyboard button of the bar under every window: it types into THAT window
@@ -403,6 +417,28 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         hud.setBackgroundColor(0x66000000);
         hud.setPadding(12, 4, 12, 4);
         root.addView(hud, new FrameLayout.LayoutParams(-2, -2));
+        modeBtn = new android.widget.Button(this);
+        modeBtn.setText("โหมด");
+        modeBtn.setAllCaps(false);
+        modeBtn.setTextColor(Color.WHITE);
+        modeBtn.setTextSize(12);
+        modeBtn.setBackgroundColor(0x881F6FEB);
+        modeBtn.setPadding(22, 8, 22, 8);
+        modeBtn.setVisibility(android.view.View.GONE);
+        modeBtn.setOnClickListener(v -> openLauncherOverlay());
+        FrameLayout.LayoutParams mbLp = new FrameLayout.LayoutParams(-2, -2);
+        mbLp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.END;
+        mbLp.rightMargin = 20;
+        mbLp.bottomMargin = 20;
+        root.addView(modeBtn, mbLp);
+
+        launcher = new NvLauncher(this, (mode, useUsb, manualIp, stereo) -> {
+            applyRunMode(mode, useUsb, manualIp, stereo);
+            if (modeBtn != null) modeBtn.setVisibility(android.view.View.VISIBLE);
+            immersive();
+        });
+        root.addView(launcher.getView(), new FrameLayout.LayoutParams(-1, -1));
+        launcher.show(activeMode, pcLink.useUsb, pcLink.manualHost, rend.stereo);
         setContentView(root);
         root.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) {
@@ -765,18 +801,23 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 () -> rend.eyeShift = Math.max(-0.20f, Math.round((rend.eyeShift - 0.03f) * 100f) / 100f),
                 () -> rend.eyeShift = Math.min(0.40f, Math.round((rend.eyeShift + 0.03f) * 100f) / 100f));
 
-        s.cat("","PC Link");
-        s.toggle("🖥", "โหมด PC Link (ให้คอมเรนเดอร์ VR แล้วส่งภาพเข้ามือถือ)", () -> pcLink != null && pcLink.active, () -> {
-            if (pcLink == null) return;
-            if (pcLink.active) { pcLink.stop(); menu.toast("ปิด PC Link แล้ว"); }
-            else { pcLink.start(); menu.toast("เปิด PC Link: กำลังหาคอม..."); }
+        s.cat("","Mode & LAN");
+        s.cycle("🔀", "โหมดการทำงานปัจจุบัน", () -> activeMode == NvLauncher.MODE_PC_LINK ? "PC Link (รันบนคอม)" : activeMode == NvLauncher.MODE_LAN_HOST ? "LAN Host (โฮสต์บนมือถือ)" : "Standalone (รันบนมือถือ)", () -> {
+            int next = (activeMode + 1) % 3;
+            applyRunMode(next, pcLink != null && pcLink.useUsb, pcLink != null ? pcLink.manualHost : "", rend.stereo);
         });
-        s.cycle("🔌", "วิธีเชื่อมคอม", () -> pcLink != null && pcLink.useUsb ? "สาย USB (127.0.0.1 / adb reverse)" : ("Wi-Fi อัตโนมัติ" + (pcLink != null && !pcLink.discoveredHost.isEmpty() ? " (" + pcLink.discoveredHost + ")" : "")), () -> {
+        s.action("🏠", "เปิดหน้าจอเลือกโหมด (Launcher / กรอก IP คอม)", "เปิดหน้าโหมด", () -> runOnUiThread(this::openLauncherOverlay));
+        s.toggle("📡", "โหมด LAN Host (เปิดเว็บสตรีมบนมือถือ)", () -> lanHost != null && lanHost.active, () -> {
+            if (lanHost == null) return;
+            if (lanHost.active) applyRunMode(NvLauncher.MODE_STANDALONE, pcLink.useUsb, pcLink.manualHost, rend.stereo);
+            else applyRunMode(NvLauncher.MODE_LAN_HOST, pcLink.useUsb, pcLink.manualHost, rend.stereo);
+        });
+        s.cycle("🔌", "วิธีเชื่อมคอม (PC Link)", () -> pcLink != null && pcLink.useUsb ? "สาย USB (127.0.0.1 / adb reverse)" : ("Wi-Fi อัตโนมัติ" + (pcLink != null && !pcLink.discoveredHost.isEmpty() ? " (" + pcLink.discoveredHost + ")" : "")), () -> {
             if (pcLink == null) return;
             pcLink.useUsb = !pcLink.useUsb;
             if (pcLink.active) { pcLink.stop(); pcLink.start(); }
         });
-        s.toggle("📷", "ส่งภาพกล้องมือถือไปให้คอม (ใช้ทำ MR / ตรวจมือบนคอม)", () -> pcLink != null && pcLink.sendCam, () -> {
+        s.toggle("📷", "ส่งภาพกล้องมือถือไปให้คอม (PC Link)", () -> pcLink != null && pcLink.sendCam, () -> {
             if (pcLink != null) pcLink.sendCam = !pcLink.sendCam;
         });
 
@@ -1256,10 +1297,16 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         tools.add(new NvUi.Btn("⏱", () -> "นาฬิกา/จับเวลา", () -> wClock.visible ? "เปิดอยู่" : "ปิดอยู่", () -> wClock.visible, GA, GB, () -> rend.toggle(wClock, 18f, 0f)));
         tools.add(new NvUi.Btn("📈", () -> "สถานะระบบ", () -> wStats.visible ? "เปิดอยู่" : "ปิดอยู่", () -> wStats.visible, GA, GB, () -> rend.toggle(wStats, -18f, 0f)));
         menu.home.add(new NvUi.Btn("📍", () -> "จัดกลางใหม่", () -> "วางเมนูตรงหน้า", null, GA, GB, () -> rend.recenter = true));
+        tools.add(new NvUi.Btn("🔀", () -> "หน้าเลือกโหมด", () -> activeMode == NvLauncher.MODE_PC_LINK ? "PC Link" : activeMode == NvLauncher.MODE_LAN_HOST ? "LAN Host" : "มือถือ", null, 0xFF5A6BFF, 0xFF2F3BA3, () -> runOnUiThread(this::openLauncherOverlay)));
         tools.add(new NvUi.Btn("🖥", () -> "PC Link (รันบนคอม)", () -> pcLink != null && pcLink.active ? pcLink.status : "สตรีมภาพ VR จากคอมเข้ามือถือ", () -> pcLink != null && pcLink.active, 0xFF3E8BFF, 0xFF1F4FA3, () -> {
             if (pcLink == null) return;
-            if (pcLink.active) { pcLink.stop(); menu.toast("ปิด PC Link แล้ว"); }
-            else { pcLink.start(); menu.toast("เปิด PC Link: กำลังค้นหาคอม..."); }
+            if (pcLink.active) applyRunMode(NvLauncher.MODE_STANDALONE, pcLink.useUsb, pcLink.manualHost, rend.stereo);
+            else applyRunMode(NvLauncher.MODE_PC_LINK, pcLink.useUsb, pcLink.manualHost, rend.stereo);
+        }));
+        tools.add(new NvUi.Btn("📡", () -> "LAN Host (โฮสต์วง LAN)", () -> lanHost != null && lanHost.active ? lanHost.url : "เปิดเซิร์ฟเวอร์สตรีมบนมือถือ :8080", () -> lanHost != null && lanHost.active, 0xFF28A745, 0xFF17662B, () -> {
+            if (lanHost == null) return;
+            if (lanHost.active) applyRunMode(NvLauncher.MODE_STANDALONE, pcLink.useUsb, pcLink.manualHost, rend.stereo);
+            else applyRunMode(NvLauncher.MODE_LAN_HOST, pcLink.useUsb, pcLink.manualHost, rend.stereo);
         }));
         tools.add(new NvUi.Btn("⏻", () -> "ออกจากแอป", () -> "ปิด PocketVR", null, 0xFF6A3036, 0xFF4A2024, () -> runOnUiThread(() -> finishAffinity())));
 
@@ -1409,6 +1456,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         voiceResume = voice != null && voice.isOn() && !voice.once();
         if (voice != null) voice.stop();
         if (pcLink != null && pcLink.active) pcLink.stop();
+        if (lanHost != null && lanHost.active) lanHost.stop();
         cam.stop();
         gl.onPause();
         super.onPause();
@@ -1429,6 +1477,44 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
     }
 
     @Override public void onImageSize(int w, int h, boolean rot180) { rend.setImage(w, h, rot180); }
+
+    private void openLauncherOverlay() {
+        if (launcher == null) return;
+        if (modeBtn != null) modeBtn.setVisibility(android.view.View.GONE);
+        launcher.show(activeMode, pcLink != null && pcLink.useUsb, pcLink != null ? pcLink.manualHost : "", rend.stereo);
+    }
+
+    private void applyRunMode(int mode, boolean useUsb, String manualIp, boolean stereo) {
+        activeMode = mode;
+        rend.stereo = stereo;
+        if (pcLink != null) {
+            pcLink.useUsb = useUsb;
+            pcLink.manualHost = manualIp == null ? "" : manualIp.trim();
+        }
+        if (mode == NvLauncher.MODE_PC_LINK) {
+            if (lanHost != null && lanHost.active) lanHost.stop();
+            if (pcLink != null) {
+                if (pcLink.active) pcLink.stop();
+                pcLink.start();
+            }
+            if (lanHost != null) lanHost.currentModeName = "PC Link";
+            menu.toast("สลับเป็นโหมด PC Link แล้ว");
+        } else if (mode == NvLauncher.MODE_LAN_HOST) {
+            if (pcLink != null && pcLink.active) pcLink.stop();
+            if (lanHost != null) {
+                lanHost.currentModeName = "LAN Host";
+                if (!lanHost.active) lanHost.start();
+                menu.toast("เปิด LAN Host: " + lanHost.url);
+            }
+        } else {
+            if (pcLink != null && pcLink.active) pcLink.stop();
+            if (lanHost != null && lanHost.active) lanHost.stop();
+            if (lanHost != null) lanHost.currentModeName = "Standalone";
+            menu.toast("สลับเป็นโหมดมือถือ (Standalone) แล้ว");
+        }
+        if (settings != null) settings.markDirty();
+        menu.markDirty();
+    }
 
     @Override public void onError(String msg) { err = msg; }
 }
