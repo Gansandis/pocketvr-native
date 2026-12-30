@@ -13,25 +13,24 @@ import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * Unified PC/LAN Offload VR Streaming engine (PocketVR <-> Compute Worker).
  *
- * Supports two connection roles using the exact same low-latency protocol (TCP port 9876):
- *   1) Client Mode (hostMode = false):
- *        Phone connects to a PC server (auto-discovered via UDP 9877, manual IP, or USB 127.0.0.1).
- *   2) LAN Host Offload Mode (hostMode = true):
- *        Phone opens a TCP ServerSocket on port 9876 and broadcasts "POCKETVR_PHONE:9876:<ip>"
- *        on UDP 9878. A PC/worker on LAN connects outbound to the phone (bypassing PC firewall),
- *        receives the phone's 60 Hz gyro (POSE) + camera frames (CAM), renders VR/MR on the PC,
- *        and streams rendered frames (FRAME) right back to the phone.
+ * v4.2.1-fix:
+ *   - Dedicated background TX thread (txThread) so sendPose() called from SensorEventListener
+ *     (main UI thread) never throws NetworkOnMainThreadException and never kills the socket.
+ *   - Latest-frame-only non-blocking TX queue (drops stale frames, zero lag accumulation).
+ *   - Broadcasts LAN Host beacon on both 255.255.255.255 and subnet broadcast (Hotspot friendly).
  */
 public final class NvPcLink {
     public static final int DEFAULT_PORT = 9876;
@@ -62,15 +61,23 @@ public final class NvPcLink {
 
     private volatile Bitmap latestFrame = null;
     private volatile int frameSeq = 0;
+    private volatile long lastFrameMs = 0L;
     private final Object frameLock = new Object();
 
-    private final Object txLock = new Object();
+    private final Object txQueueLock = new Object();
+    private final float[] pendingPose = new float[16];
+    private float pendingPoseSec = 0f;
+    private boolean hasPendingPose = false;
+    private byte[] pendingCamJpeg = null;
+    private byte[] pendingMetaBytes = null;
+
     private volatile DataOutputStream txOut = null;
     private volatile Socket sock = null;
     private volatile ServerSocket serverSock = null;
     private volatile boolean stopReq = false;
 
     private Thread netThread = null;
+    private Thread txThread = null;
     private Thread discThread = null;
     private long lastPoseMs = 0L;
     private long lastCamMs = 0L;
@@ -113,6 +120,9 @@ public final class NvPcLink {
                 : "กำลังค้นหาคอม...";
         if (hostMode) startHostBeacon();
         else startClientDiscovery();
+        txThread = new Thread(this::txLoop, "NvPcLink-Tx");
+        txThread.setDaemon(true);
+        txThread.start();
         netThread = new Thread(this::netLoop, "NvPcLink-Net");
         netThread.setDaemon(true);
         netThread.start();
@@ -125,13 +135,21 @@ public final class NvPcLink {
         peerAddr = "";
         closeSocket();
         closeServerSocket();
+        synchronized (txQueueLock) {
+            hasPendingPose = false;
+            pendingCamJpeg = null;
+            pendingMetaBytes = null;
+            txQueueLock.notifyAll();
+        }
         if (discThread != null) { discThread.interrupt(); discThread = null; }
+        if (txThread != null) { txThread.interrupt(); txThread = null; }
         if (netThread != null) { netThread.interrupt(); netThread = null; }
         synchronized (frameLock) {
             if (latestFrame != null) {
                 try { latestFrame.recycle(); } catch (Throwable ignored) { }
                 latestFrame = null;
             }
+            lastFrameMs = 0L;
             frameSeq++;
         }
         rxFps = 0f;
@@ -139,7 +157,10 @@ public final class NvPcLink {
     }
 
     public boolean hasFrame() {
-        return active && connected && latestFrame != null;
+        if (!active || latestFrame == null) return false;
+        if (connected) return true;
+        // Hold last rendered frame briefly during micro-reconnects to prevent screen flicker
+        return (System.currentTimeMillis() - lastFrameMs) < 1200L;
     }
 
     public int getFrameSeq() {
@@ -169,35 +190,26 @@ public final class NvPcLink {
         return (localIp.isEmpty() ? "<Wi-Fi IP>" : localIp) + ":" + port;
     }
 
+    /** Safe to call from Main UI / Sensor thread — never performs socket I/O directly. */
     public void sendPose(float[] rot16) {
         if (!active || !connected || rot16 == null || rot16.length < 16) return;
         long now = System.currentTimeMillis();
         if (now - lastPoseMs < 14L) return;
         lastPoseMs = now;
-        DataOutputStream out = txOut;
-        if (out == null) return;
-        synchronized (txLock) {
-            try {
-                poseBb.clear();
-                for (int i = 0; i < 16; i++) poseBb.putFloat(rot16[i]);
-                poseBb.putFloat((now & 0xFFFFFFL) / 1000f);
-                out.writeByte(PKT_POSE);
-                out.writeInt(68);
-                out.write(poseBuf, 0, 68);
-                out.flush();
-            } catch (Throwable t) {
-                closeSocket();
-            }
+        synchronized (txQueueLock) {
+            System.arraycopy(rot16, 0, pendingPose, 0, 16);
+            pendingPoseSec = (now & 0xFFFFFFL) / 1000f;
+            hasPendingPose = true;
+            txQueueLock.notify();
         }
     }
 
+    /** Compresses JPEG on caller background thread and hands off latest frame to txThread. */
     public void sendCameraBitmap(Bitmap bmp) {
         if (!active || !connected || !sendCam || bmp == null || bmp.isRecycled()) return;
         long now = System.currentTimeMillis();
         if (now - lastCamMs < 55L) return;
         lastCamMs = now;
-        DataOutputStream out = txOut;
-        if (out == null) return;
         try {
             Bitmap scaled = bmp;
             boolean created = false;
@@ -212,37 +224,86 @@ public final class NvPcLink {
             scaled.compress(Bitmap.CompressFormat.JPEG, 58, baos);
             if (created) scaled.recycle();
             byte[] jpeg = baos.toByteArray();
-            synchronized (txLock) {
-                DataOutputStream o2 = txOut;
-                if (o2 == null) return;
-                o2.writeByte(PKT_CAM);
-                o2.writeInt(jpeg.length);
-                o2.write(jpeg);
-                o2.flush();
+            synchronized (txQueueLock) {
+                pendingCamJpeg = jpeg;
+                txQueueLock.notify();
             }
-        } catch (Throwable t) {
-            closeSocket();
-        }
+        } catch (Throwable ignored) { }
     }
 
     public void sendMeta(int targetW, int targetH, boolean stereo, float fovDeg) {
         if (!active || !connected) return;
-        DataOutputStream out = txOut;
-        if (out == null) return;
         try {
             String json = String.format(Locale.US,
                     "{\"w\":%d,\"h\":%d,\"stereo\":%s,\"fov\":%.1f}",
                     targetW, targetH, stereo ? "true" : "false", fovDeg);
             byte[] b = json.getBytes("UTF-8");
-            synchronized (txLock) {
-                DataOutputStream o2 = txOut;
-                if (o2 == null) return;
-                o2.writeByte(PKT_META);
-                o2.writeInt(b.length);
-                o2.write(b);
-                o2.flush();
+            synchronized (txQueueLock) {
+                pendingMetaBytes = b;
+                txQueueLock.notify();
             }
         } catch (Throwable ignored) { }
+    }
+
+    private void txLoop() {
+        float[] localPose = new float[16];
+        while (!stopReq && active) {
+            byte[] meta = null;
+            boolean sendPoseNow = false;
+            float poseSec = 0f;
+            byte[] cam = null;
+
+            synchronized (txQueueLock) {
+                while (!stopReq && active && (!connected || txOut == null || (!hasPendingPose && pendingCamJpeg == null && pendingMetaBytes == null))) {
+                    try {
+                        txQueueLock.wait(200L);
+                    } catch (InterruptedException e) {
+                        if (stopReq || !active) return;
+                    }
+                }
+                if (stopReq || !active) return;
+                if (pendingMetaBytes != null) {
+                    meta = pendingMetaBytes;
+                    pendingMetaBytes = null;
+                }
+                if (hasPendingPose) {
+                    System.arraycopy(pendingPose, 0, localPose, 0, 16);
+                    poseSec = pendingPoseSec;
+                    hasPendingPose = false;
+                    sendPoseNow = true;
+                }
+                if (pendingCamJpeg != null) {
+                    cam = pendingCamJpeg;
+                    pendingCamJpeg = null;
+                }
+            }
+
+            DataOutputStream out = txOut;
+            if (out == null || !connected) continue;
+            try {
+                if (meta != null) {
+                    out.writeByte(PKT_META);
+                    out.writeInt(meta.length);
+                    out.write(meta);
+                }
+                if (sendPoseNow) {
+                    poseBb.clear();
+                    for (int i = 0; i < 16; i++) poseBb.putFloat(localPose[i]);
+                    poseBb.putFloat(poseSec);
+                    out.writeByte(PKT_POSE);
+                    out.writeInt(68);
+                    out.write(poseBuf, 0, 68);
+                }
+                if (cam != null) {
+                    out.writeByte(PKT_CAM);
+                    out.writeInt(cam.length);
+                    out.write(cam);
+                }
+                out.flush();
+            } catch (Throwable t) {
+                closeSocket();
+            }
+        }
     }
 
     private void startClientDiscovery() {
@@ -296,6 +357,23 @@ public final class NvPcLink {
                             ds.send(new DatagramPacket(msg, msg.length,
                                     InetAddress.getByName("255.255.255.255"), PHONE_HOST_DISCOVERY_PORT));
                         } catch (Throwable ignored) { }
+                        // Also send to subnet broadcast addresses (helps Mobile Hotspot)
+                        try {
+                            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+                            while (ifaces != null && ifaces.hasMoreElements()) {
+                                NetworkInterface ni = ifaces.nextElement();
+                                if (!ni.isUp() || ni.isLoopback()) continue;
+                                List<InterfaceAddress> list = ni.getInterfaceAddresses();
+                                for (InterfaceAddress ia : list) {
+                                    InetAddress bcast = ia.getBroadcast();
+                                    if (bcast != null) {
+                                        try {
+                                            ds.send(new DatagramPacket(msg, msg.length, bcast, PHONE_HOST_DISCOVERY_PORT));
+                                        } catch (Throwable ignored) { }
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) { }
                     }
                     sleepQuiet(1000);
                 }
@@ -345,7 +423,7 @@ public final class NvPcLink {
                 }
 
                 s.setTcpNoDelay(true);
-                s.setSoTimeout(4000);
+                s.setSoTimeout(5000);
                 sock = s;
                 txOut = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 32768));
                 DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
@@ -366,17 +444,18 @@ public final class NvPcLink {
                     if (type == PKT_FRAME) {
                         Bitmap bmp = BitmapFactory.decodeByteArray(rxBuf, 0, len, opts);
                         if (bmp != null) {
+                            long now = System.currentTimeMillis();
                             rxW = bmp.getWidth();
                             rxH = bmp.getHeight();
                             synchronized (frameLock) {
                                 Bitmap old = latestFrame;
                                 latestFrame = bmp;
+                                lastFrameMs = now;
                                 frameSeq++;
                                 if (old != null && old != bmp) {
                                     try { old.recycle(); } catch (Throwable ignored) { }
                                 }
                             }
-                            long now = System.currentTimeMillis();
                             pingMs = pingMs <= 0f ? (now - prevFrameMs) : pingMs * 0.85f + (now - prevFrameMs) * 0.15f;
                             prevFrameMs = now;
                             fpsCnt++;

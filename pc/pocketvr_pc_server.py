@@ -99,6 +99,22 @@ def pc_discovery_broadcaster(state: SharedState, port: int):
     ds.close()
 
 
+
+def detect_gateway_ips():
+    """Return candidate Default Gateway IPv4s (e.g. Android Mobile Hotspot IP) when UDP broadcast is blocked."""
+    import re, subprocess, sys
+    ips = []
+    try:
+        if sys.platform.startswith("win"):
+            out = subprocess.check_output(["ipconfig"], text=True, errors="ignore", timeout=2)
+            for m in re.finditer(r"Default Gateway[ .]*:[ ]*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)", out):
+                ip = m.group(1).strip()
+                if ip and ip != "0.0.0.0" and ip not in ips:
+                    ips.append(ip)
+    except Exception:
+        pass
+    return ips
+
 def phone_host_listener(state: SharedState):
     ds = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     ds.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -245,7 +261,7 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
         threading.Thread(target=pc_discovery_broadcaster, args=(state, port), daemon=True).start()
         print(f"[PocketVR PC Server] Listening on TCP {port} (LAN auto-discovery UDP {PC_DISCOVERY_PORT})")
 
-    sct = mss.mss() if HAS_MSS else None
+    sct = (mss.MSS() if hasattr(mss, 'MSS') else mss.mss()) if HAS_MSS else None
     monitor = sct.monitors[1] if sct and len(sct.monitors) > 1 else (sct.monitors[0] if sct else None)
 
     mp_hands = None
@@ -291,11 +307,13 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                     with state.lock:
                         host_ip = state.discovered_phone_ip if connect_target == "auto" else connect_target
                         host_port = state.discovered_phone_port if connect_target == "auto" else port
-                    if host_ip:
+                    candidates = [(host_ip, host_port)] if host_ip else [(g, port) for g in detect_gateway_ips()]
+                    for cand_ip, cand_port in candidates:
                         try:
                             c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                            c.settimeout(2.0)
-                            c.connect((host_ip, host_port))
+                            c.settimeout(0.8 if not host_ip else 2.0)
+                            c.connect((cand_ip, cand_port))
+                            host_ip, host_port = cand_ip, cand_port
                             c.settimeout(None)
                             c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                             conn = c
@@ -304,9 +322,11 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                                 state.client_addr = f"{host_ip}:{host_port}"
                             print(f"[PocketVR Worker] Connected to Phone LAN Host: {host_ip}:{host_port}")
                             threading.Thread(target=rx_loop, args=(conn, state), daemon=True).start()
-                            continue
+                            break
                         except OSError:
                             pass
+                    if conn is not None:
+                        continue
                     if show_preview:
                         idle = np.zeros((360, 640, 3), dtype=np.uint8)
                         cv2.putText(idle, "PocketVR Worker (Connect to Phone LAN Host)", (24, 145),
