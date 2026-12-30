@@ -10,29 +10,33 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Enumeration;
+import java.util.Locale;
 
 /**
- * PC Offload VR Streaming client (PocketVR <-> PC Server).
+ * Unified PC/LAN Offload VR Streaming engine (PocketVR <-> Compute Worker).
  *
- * Protocol (TCP port 9876, big-endian framing: [1-byte type][4-byte length][payload]):
- *   Phone -> PC:
- *     0x01 POSE : 16 floats (4x4 rotation matrix) + 1 float (timestamp sec) = 68 bytes
- *     0x02 CAM  : JPEG bytes of rear camera frame (for PC passthrough / hand tracking)
- *     0x03 META : UTF-8 JSON with target stream settings
- *   PC -> Phone:
- *     0x10 FRAME: JPEG bytes of PC-rendered VR frame
- *
- * Auto-discovery (UDP broadcast port 9877):
- *   PC broadcasts "POCKETVR_PC:<port>:<hostname>" every second so the phone finds it on LAN
- *   without typing an IP. Set host = "127.0.0.1" for USB tethering via `adb reverse tcp:9876 tcp:9876`.
+ * Supports two connection roles using the exact same low-latency protocol (TCP port 9876):
+ *   1) Client Mode (hostMode = false):
+ *        Phone connects to a PC server (auto-discovered via UDP 9877, manual IP, or USB 127.0.0.1).
+ *   2) LAN Host Offload Mode (hostMode = true):
+ *        Phone opens a TCP ServerSocket on port 9876 and broadcasts "POCKETVR_PHONE:9876:<ip>"
+ *        on UDP 9878. A PC/worker on LAN connects outbound to the phone (bypassing PC firewall),
+ *        receives the phone's 60 Hz gyro (POSE) + camera frames (CAM), renders VR/MR on the PC,
+ *        and streams rendered frames (FRAME) right back to the phone.
  */
 public final class NvPcLink {
     public static final int DEFAULT_PORT = 9876;
-    public static final int DISCOVERY_PORT = 9877;
+    public static final int PC_DISCOVERY_PORT = 9877;
+    public static final int PHONE_HOST_DISCOVERY_PORT = 9878;
 
     private static final byte PKT_POSE = 0x01;
     private static final byte PKT_CAM = 0x02;
@@ -40,14 +44,17 @@ public final class NvPcLink {
     private static final byte PKT_FRAME = 0x10;
 
     public volatile boolean active = false;
+    public volatile boolean hostMode = false;               // false = connect to PC; true = Phone hosts LAN server for worker to connect & process
     public volatile boolean sendCam = true;
-    public volatile boolean useUsb = false;                 // true -> force 127.0.0.1 (adb reverse)
-    public volatile String manualHost = "";                 // optional manual IP override
+    public volatile boolean useUsb = false;                 // true -> force 127.0.0.1 (adb reverse, client mode)
+    public volatile String manualHost = "";                 // optional manual IP override (client mode)
     public volatile String discoveredHost = "";
     public volatile String discoveredName = "";
+    public volatile String localIp = "";
     public volatile int port = DEFAULT_PORT;
 
     public volatile boolean connected = false;
+    public volatile String peerAddr = "";
     public volatile float rxFps = 0f;
     public volatile float pingMs = 0f;
     public volatile int rxW = 0, rxH = 0;
@@ -60,6 +67,7 @@ public final class NvPcLink {
     private final Object txLock = new Object();
     private volatile DataOutputStream txOut = null;
     private volatile Socket sock = null;
+    private volatile ServerSocket serverSock = null;
     private volatile boolean stopReq = false;
 
     private Thread netThread = null;
@@ -69,12 +77,42 @@ public final class NvPcLink {
     private final byte[] poseBuf = new byte[68];
     private final ByteBuffer poseBb = ByteBuffer.wrap(poseBuf).order(ByteOrder.BIG_ENDIAN);
 
+    public static String detectLocalIp() {
+        try {
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            String fallback = "";
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface ni = ifaces.nextElement();
+                if (!ni.isUp() || ni.isLoopback() || ni.isVirtual()) continue;
+                String name = ni.getName() == null ? "" : ni.getName().toLowerCase(Locale.US);
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress a = addrs.nextElement();
+                    if (a instanceof Inet4Address && !a.isLoopbackAddress() && !a.isLinkLocalAddress()) {
+                        String ip = a.getHostAddress();
+                        if (name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan")) {
+                            return ip;
+                        }
+                        if (fallback.isEmpty()) fallback = ip;
+                    }
+                }
+            }
+            return fallback;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     public synchronized void start() {
         if (active) return;
         active = true;
         stopReq = false;
-        status = "กำลังค้นหาคอม...";
-        startDiscovery();
+        localIp = detectLocalIp();
+        status = hostMode
+                ? ("LAN Host รอเครื่องประมวลผล: " + (localIp.isEmpty() ? "<Wi-Fi>" : localIp) + ":" + port)
+                : "กำลังค้นหาคอม...";
+        if (hostMode) startHostBeacon();
+        else startClientDiscovery();
         netThread = new Thread(this::netLoop, "NvPcLink-Net");
         netThread.setDaemon(true);
         netThread.start();
@@ -84,7 +122,9 @@ public final class NvPcLink {
         active = false;
         stopReq = true;
         connected = false;
+        peerAddr = "";
         closeSocket();
+        closeServerSocket();
         if (discThread != null) { discThread.interrupt(); discThread = null; }
         if (netThread != null) { netThread.interrupt(); netThread = null; }
         synchronized (frameLock) {
@@ -106,7 +146,6 @@ public final class NvPcLink {
         return frameSeq;
     }
 
-    /** Copies/borrows the latest decoded PC frame safely for GL texture upload. */
     public Bitmap copyLatestFrame() {
         synchronized (frameLock) {
             if (latestFrame == null || latestFrame.isRecycled()) return null;
@@ -124,11 +163,16 @@ public final class NvPcLink {
         return discoveredHost;
     }
 
-    /** Called from sensor thread (~60 Hz throttled) to send 4x4 head rotation matrix to PC. */
+    public String hostEndpoint() {
+        String ip = detectLocalIp();
+        if (!ip.isEmpty()) localIp = ip;
+        return (localIp.isEmpty() ? "<Wi-Fi IP>" : localIp) + ":" + port;
+    }
+
     public void sendPose(float[] rot16) {
         if (!active || !connected || rot16 == null || rot16.length < 16) return;
         long now = System.currentTimeMillis();
-        if (now - lastPoseMs < 14L) return;                 // ~70 Hz max
+        if (now - lastPoseMs < 14L) return;
         lastPoseMs = now;
         DataOutputStream out = txOut;
         if (out == null) return;
@@ -147,11 +191,10 @@ public final class NvPcLink {
         }
     }
 
-    /** Called from NvCam thread (~15-20 Hz) to send a lightweight JPEG camera frame to PC. */
     public void sendCameraBitmap(Bitmap bmp) {
         if (!active || !connected || !sendCam || bmp == null || bmp.isRecycled()) return;
         long now = System.currentTimeMillis();
-        if (now - lastCamMs < 55L) return;                  // ~18 fps cap to keep latency low
+        if (now - lastCamMs < 55L) return;
         lastCamMs = now;
         DataOutputStream out = txOut;
         if (out == null) return;
@@ -187,7 +230,7 @@ public final class NvPcLink {
         DataOutputStream out = txOut;
         if (out == null) return;
         try {
-            String json = String.format(java.util.Locale.US,
+            String json = String.format(Locale.US,
                     "{\"w\":%d,\"h\":%d,\"stereo\":%s,\"fov\":%.1f}",
                     targetW, targetH, stereo ? "true" : "false", fovDeg);
             byte[] b = json.getBytes("UTF-8");
@@ -202,16 +245,16 @@ public final class NvPcLink {
         } catch (Throwable ignored) { }
     }
 
-    private void startDiscovery() {
+    private void startClientDiscovery() {
         if (discThread != null) return;
         discThread = new Thread(() -> {
             DatagramSocket ds = null;
             try {
-                ds = new DatagramSocket(DISCOVERY_PORT);
+                ds = new DatagramSocket(PC_DISCOVERY_PORT);
                 ds.setReuseAddress(true);
                 ds.setSoTimeout(1500);
                 byte[] buf = new byte[256];
-                while (!stopReq && active) {
+                while (!stopReq && active && !hostMode) {
                     try {
                         DatagramPacket pkt = new DatagramPacket(buf, buf.length);
                         ds.receive(pkt);
@@ -232,7 +275,35 @@ public final class NvPcLink {
             } finally {
                 if (ds != null) try { ds.close(); } catch (Throwable ignored) { }
             }
-        }, "NvPcLink-Disc");
+        }, "NvPcLink-ClientDisc");
+        discThread.setDaemon(true);
+        discThread.start();
+    }
+
+    private void startHostBeacon() {
+        if (discThread != null) return;
+        discThread = new Thread(() -> {
+            DatagramSocket ds = null;
+            try {
+                ds = new DatagramSocket();
+                ds.setBroadcast(true);
+                while (!stopReq && active && hostMode) {
+                    String ip = detectLocalIp();
+                    if (!ip.isEmpty()) {
+                        localIp = ip;
+                        byte[] msg = ("POCKETVR_PHONE:" + port + ":" + ip).getBytes("UTF-8");
+                        try {
+                            ds.send(new DatagramPacket(msg, msg.length,
+                                    InetAddress.getByName("255.255.255.255"), PHONE_HOST_DISCOVERY_PORT));
+                        } catch (Throwable ignored) { }
+                    }
+                    sleepQuiet(1000);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (ds != null) try { ds.close(); } catch (Throwable ignored) { }
+            }
+        }, "NvPcLink-HostBeacon");
         discThread.setDaemon(true);
         discThread.start();
     }
@@ -243,24 +314,43 @@ public final class NvPcLink {
         byte[] rxBuf = new byte[256 * 1024];
 
         while (!stopReq && active) {
-            String host = targetHost();
-            if (host == null || host.isEmpty()) {
-                status = "รอสัญญาณคอม (เปิด pocketvr_pc_server.py บนคอม หรือเลือก USB)";
-                sleepQuiet(500);
-                continue;
-            }
             Socket s = null;
             try {
-                status = "กำลังเชื่อม " + host + ":" + port + "...";
-                s = new Socket();
-                s.connect(new InetSocketAddress(host, port), 2500);
+                if (hostMode) {
+                    if (serverSock == null || serverSock.isClosed()) {
+                        ServerSocket ss = new ServerSocket();
+                        ss.setReuseAddress(true);
+                        ss.bind(new InetSocketAddress(port));
+                        ss.setSoTimeout(1500);
+                        serverSock = ss;
+                    }
+                    status = "LAN Host รอเครื่องประมวลผลเชื่อมมาที่ " + hostEndpoint();
+                    try {
+                        s = serverSock.accept();
+                    } catch (java.net.SocketTimeoutException e) {
+                        continue;
+                    }
+                    peerAddr = s.getInetAddress() != null ? s.getInetAddress().getHostAddress() : "LAN";
+                } else {
+                    String host = targetHost();
+                    if (host == null || host.isEmpty()) {
+                        status = "รอสัญญาณคอม (เปิด run_pc_server.bat หรือเลือก USB)";
+                        sleepQuiet(500);
+                        continue;
+                    }
+                    status = "กำลังเชื่อม " + host + ":" + port + "...";
+                    s = new Socket();
+                    s.connect(new InetSocketAddress(host, port), 2500);
+                    peerAddr = useUsb ? "USB" : (discoveredName.isEmpty() ? host : discoveredName);
+                }
+
                 s.setTcpNoDelay(true);
                 s.setSoTimeout(4000);
                 sock = s;
                 txOut = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 32768));
                 DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
                 connected = true;
-                status = "เชื่อมต่อ " + (discoveredName.isEmpty() ? host : discoveredName) + " แล้ว";
+                status = (hostMode ? "LAN Host เชื่อม " : "PC ") + peerAddr + " แล้ว";
                 sendMeta(960, 540, false, 80f);
 
                 long fpsT0 = System.currentTimeMillis();
@@ -294,23 +384,28 @@ public final class NvPcLink {
                                 rxFps = fpsCnt * 1000f / (now - fpsT0);
                                 fpsCnt = 0;
                                 fpsT0 = now;
-                                status = String.format(java.util.Locale.US,
-                                        "PC %s | %.0f fps | %dx%d | %.0f ms",
-                                        useUsb ? "USB" : host, rxFps, rxW, rxH, pingMs);
+                                status = String.format(Locale.US,
+                                        "%s %s | %.0f fps | %dx%d | %.0f ms",
+                                        hostMode ? "LAN Host" : "PC", peerAddr, rxFps, rxW, rxH, pingMs);
                             }
                         }
                     }
                 }
             } catch (Throwable t) {
-                if (active) status = "หลุดจาก " + host + " (กำลังเชื่อมใหม่...)";
+                if (active) {
+                    status = hostMode
+                            ? ("เครื่องประมวลผลหลุด รอเชื่อมใหม่ที่ " + hostEndpoint())
+                            : ("หลุดจาก " + peerAddr + " (กำลังเชื่อมใหม่...)");
+                }
             } finally {
                 connected = false;
                 txOut = null;
                 closeSocket();
                 if (s != null) try { s.close(); } catch (Throwable ignored) { }
             }
-            if (active && !stopReq) sleepQuiet(1000);
+            if (active && !stopReq) sleepQuiet(600);
         }
+        closeServerSocket();
     }
 
     private void closeSocket() {
@@ -319,6 +414,12 @@ public final class NvPcLink {
         txOut = null;
         connected = false;
         if (s != null) try { s.close(); } catch (Throwable ignored) { }
+    }
+
+    private void closeServerSocket() {
+        ServerSocket ss = serverSock;
+        serverSock = null;
+        if (ss != null) try { ss.close(); } catch (Throwable ignored) { }
     }
 
     private static void sleepQuiet(long ms) {

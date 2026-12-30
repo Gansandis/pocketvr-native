@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """
-PocketVR PC Offload Server
---------------------------
-Runs on Windows/Linux/macOS PC:
-  - Broadcasts LAN auto-discovery on UDP 9877 so the Android phone finds the PC automatically.
-  - Accepts TCP connection on port 9876 (works over Wi-Fi LAN or USB `adb reverse tcp:9876 tcp:9876`).
-  - Receives live 60Hz head rotation matrix (POSE) + camera frames (CAM) from the phone.
-  - Renders VR/MR frames on the PC (3 live modes) and streams them back to the phone at 30-60 FPS.
+PocketVR PC Offload Worker / Server
+-----------------------------------
+Supports TWO connection modes so you can run VR/MR processing on your PC and stream back to the phone:
+
+1) PC Server Mode (default: `python pocketvr_pc_server.py`):
+   - PC listens on TCP 9876 and broadcasts LAN discovery on UDP 9877.
+   - Phone connects in "PC Link" mode (Wi-Fi Auto / Manual IP / USB `adb reverse`).
+
+2) Connect-to-Phone LAN Host Mode (`python pocketvr_pc_server.py --connect auto` or `--connect <PHONE_IP>`):
+   - Phone runs in "LAN Host" mode (opens TCP 9876 on phone & broadcasts UDP 9878).
+   - PC connects OUTBOUND to the phone (never blocked by Windows Firewall!), receives gyro+camera,
+     processes VR/MR/Hands on the PC, and streams rendered VR frames right back to the phone.
 
 Controls in the PC preview window:
   [1] MR + 3D Room (phone camera passthrough + 3D floating objects + optional PC MediaPipe Hands)
   [2] 3D VR Space + Floating PC Desktop Screen (driven by phone head-tracking)
   [3] Direct PC Desktop Mirror (ultra-low-latency desktop stream to VR headset)
-  [+ / -] Adjust JPEG quality (40..90)
+  [+ / -] Adjust JPEG quality (35..92)
   [Q / ESC] Quit
 """
 
@@ -27,14 +32,12 @@ import time
 import cv2
 import numpy as np
 
-# Optional: PC desktop screen capture
 try:
     import mss
     HAS_MSS = True
 except ImportError:
     HAS_MSS = False
 
-# Optional: PC-side hand tracking on the phone's camera stream
 try:
     import mediapipe as mp
     HAS_MP = True
@@ -46,7 +49,8 @@ PKT_CAM = 0x02
 PKT_META = 0x03
 PKT_FRAME = 0x10
 
-DISCOVERY_PORT = 9877
+PC_DISCOVERY_PORT = 9877
+PHONE_HOST_DISCOVERY_PORT = 9878
 
 
 class SharedState:
@@ -61,9 +65,11 @@ class SharedState:
         self.fov_deg = 80.0
         self.client_addr = None
         self.connected = False
-        self.mode = 1          # 1=MR+3D, 2=VR+Desktop, 3=Direct Desktop
+        self.mode = 1
         self.jpeg_quality = 70
         self.running = True
+        self.discovered_phone_ip = ""
+        self.discovered_phone_port = 9876
 
 
 def recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -79,24 +85,47 @@ def recv_exact(sock: socket.socket, n: int) -> bytes:
     return bytes(buf)
 
 
-def discovery_broadcaster(state: SharedState, port: int):
+def pc_discovery_broadcaster(state: SharedState, port: int):
     hostname = socket.gethostname()
     msg = f"POCKETVR_PC:{port}:{hostname}".encode("utf-8")
     ds = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     ds.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     while state.running:
         try:
-            ds.sendto(msg, ("255.255.255.255", DISCOVERY_PORT))
+            ds.sendto(msg, ("255.255.255.255", PC_DISCOVERY_PORT))
         except OSError:
             pass
         time.sleep(1.0)
     ds.close()
 
 
+def phone_host_listener(state: SharedState):
+    ds = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    ds.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        ds.bind(("", PHONE_HOST_DISCOVERY_PORT))
+        ds.settimeout(1.0)
+        while state.running:
+            try:
+                data, addr = ds.recvfrom(256)
+                msg = data.decode("utf-8", errors="ignore").strip()
+                if msg.startswith("POCKETVR_PHONE:"):
+                    parts = msg.split(":")
+                    p = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 9876
+                    ip = parts[2] if len(parts) >= 3 and parts[2] else addr[0]
+                    with state.lock:
+                        state.discovered_phone_ip = ip
+                        state.discovered_phone_port = p
+            except socket.timeout:
+                continue
+    except OSError:
+        pass
+    finally:
+        ds.close()
+
+
 def project_3d(pts_world: np.ndarray, rot4: np.ndarray, w: int, h: int, fov_deg: float):
-    """Project (N, 3) world points into 2D screen coords using the phone's 4x4 rotation matrix."""
     R = rot4[:3, :3]
-    # Rotate world points into camera space
     cam = pts_world @ R
     f = (w * 0.5) / math.tan(math.radians(max(40.0, min(120.0, fov_deg)) * 0.5))
     z = cam[:, 2]
@@ -108,9 +137,7 @@ def project_3d(pts_world: np.ndarray, rot4: np.ndarray, w: int, h: int, fov_deg:
 
 def draw_3d_grid_and_cube(img: np.ndarray, rot4: np.ndarray, fov_deg: float, t_sec: float, draw_floor: bool = True):
     h, w = img.shape[:2]
-
     if draw_floor:
-        # 3D floor grid at y = -1.2m
         lines = []
         for x in range(-6, 7):
             lines.append(([x * 0.8, -1.2, -5.0], [x * 0.8, -1.2, 5.0]))
@@ -125,7 +152,6 @@ def draw_3d_grid_and_cube(img: np.ndarray, rot4: np.ndarray, fov_deg: float, t_s
                 if -w < p1[0] < 2 * w and -h < p1[1] < 2 * h:
                     cv2.line(img, p1, p2, (70, 55, 110), 1, cv2.LINE_AA)
 
-    # Floating rotating 3D neon cube at (0, 0.1, -2.2)
     s = 0.35
     verts = np.array([
         [-s, -s, -s], [s, -s, -s], [s, s, -s], [-s, s, -s],
@@ -149,9 +175,7 @@ def draw_3d_grid_and_cube(img: np.ndarray, rot4: np.ndarray, fov_deg: float, t_s
 
 
 def warp_desktop_into_3d(canvas: np.ndarray, desktop: np.ndarray, rot4: np.ndarray, fov_deg: float):
-    """Places the PC desktop as a giant curved/flat virtual monitor floating at z = -2.4m."""
     h, w = canvas.shape[:2]
-    # 4 corners of virtual 16:9 screen (width 2.4m, height 1.35m) at z = -2.4m
     corners = np.array([
         [-1.2,  0.675, -2.4],
         [ 1.2,  0.675, -2.4],
@@ -210,9 +234,16 @@ def rx_loop(conn: socket.socket, state: SharedState):
             state.connected = False
 
 
-def run_server(port: int, fps_limit: int, show_preview: bool):
+def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: str):
     state = SharedState()
-    threading.Thread(target=discovery_broadcaster, args=(state, port), daemon=True).start()
+    connect_mode = bool(connect_target)
+
+    if connect_mode:
+        threading.Thread(target=phone_host_listener, args=(state,), daemon=True).start()
+        print(f"[PocketVR Worker] Connect-to-Phone LAN Host mode (target={connect_target}, UDP {PHONE_HOST_DISCOVERY_PORT})")
+    else:
+        threading.Thread(target=pc_discovery_broadcaster, args=(state, port), daemon=True).start()
+        print(f"[PocketVR PC Server] Listening on TCP {port} (LAN auto-discovery UDP {PC_DISCOVERY_PORT})")
 
     sct = mss.mss() if HAS_MSS else None
     monitor = sct.monitors[1] if sct and len(sct.monitors) > 1 else (sct.monitors[0] if sct else None)
@@ -229,16 +260,15 @@ def run_server(port: int, fps_limit: int, show_preview: bool):
         except Exception:
             mp_hands = None
 
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("0.0.0.0", port))
-    srv.listen(1)
-    srv.settimeout(0.5)
+    print(f"[PocketVR] Desktop capture (mss): {'ON' if HAS_MSS else 'OFF'} | PC Hands (mediapipe): {'ON' if mp_hands else 'OFF'}")
 
-    print(f"[PocketVR PC] Listening on TCP {port} (LAN auto-discovery UDP {DISCOVERY_PORT})")
-    print(f"[PocketVR PC] Desktop capture (mss): {'ON' if HAS_MSS else 'OFF (pip install mss)'}")
-    print(f"[PocketVR PC] PC Hand Tracking (mediapipe): {'ON' if mp_hands else 'OFF (pip install mediapipe)'}")
-    print("[PocketVR PC] USB Tip: run `adb reverse tcp:9876 tcp:9876` then enable USB mode in PocketVR Settings.")
+    srv = None
+    if not connect_mode:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("0.0.0.0", port))
+        srv.listen(1)
+        srv.settimeout(0.5)
 
     conn = None
     t_start = time.time()
@@ -256,27 +286,63 @@ def run_server(port: int, fps_limit: int, show_preview: bool):
                     except Exception:
                         pass
                     conn = None
-                try:
-                    c, addr = srv.accept()
-                    c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                    conn = c
+
+                if connect_mode:
                     with state.lock:
-                        state.connected = True
-                        state.client_addr = addr[0]
-                    print(f"[PocketVR PC] Phone connected: {addr[0]}")
-                    threading.Thread(target=rx_loop, args=(conn, state), daemon=True).start()
-                except socket.timeout:
+                        host_ip = state.discovered_phone_ip if connect_target == "auto" else connect_target
+                        host_port = state.discovered_phone_port if connect_target == "auto" else port
+                    if host_ip:
+                        try:
+                            c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                            c.settimeout(2.0)
+                            c.connect((host_ip, host_port))
+                            c.settimeout(None)
+                            c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                            conn = c
+                            with state.lock:
+                                state.connected = True
+                                state.client_addr = f"{host_ip}:{host_port}"
+                            print(f"[PocketVR Worker] Connected to Phone LAN Host: {host_ip}:{host_port}")
+                            threading.Thread(target=rx_loop, args=(conn, state), daemon=True).start()
+                            continue
+                        except OSError:
+                            pass
                     if show_preview:
                         idle = np.zeros((360, 640, 3), dtype=np.uint8)
-                        cv2.putText(idle, f"PocketVR PC Server (port {port})", (30, 150),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 220, 100), 2, cv2.LINE_AA)
-                        cv2.putText(idle, "Waiting for PocketVR Android app...", (30, 200),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (200, 200, 200), 1, cv2.LINE_AA)
-                        cv2.imshow("PocketVR PC Server", idle)
-                        k = cv2.waitKey(100) & 0xFF
+                        cv2.putText(idle, "PocketVR Worker (Connect to Phone LAN Host)", (24, 145),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.72, (140, 255, 180), 2, cv2.LINE_AA)
+                        msg = "Searching for Phone LAN Host on Wi-Fi..." if not host_ip else f"Connecting to {host_ip}:{host_port}..."
+                        cv2.putText(idle, msg, (24, 195),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (210, 210, 210), 1, cv2.LINE_AA)
+                        cv2.imshow("PocketVR PC Worker", idle)
+                        k = cv2.waitKey(300) & 0xFF
                         if k in (ord('q'), 27):
                             break
+                    else:
+                        time.sleep(0.5)
                     continue
+                else:
+                    try:
+                        c, addr = srv.accept()
+                        c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        conn = c
+                        with state.lock:
+                            state.connected = True
+                            state.client_addr = addr[0]
+                        print(f"[PocketVR PC Server] Phone connected: {addr[0]}")
+                        threading.Thread(target=rx_loop, args=(conn, state), daemon=True).start()
+                    except socket.timeout:
+                        if show_preview:
+                            idle = np.zeros((360, 640, 3), dtype=np.uint8)
+                            cv2.putText(idle, f"PocketVR PC Server (port {port})", (30, 150),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 220, 100), 2, cv2.LINE_AA)
+                            cv2.putText(idle, "Waiting for PocketVR Android app...", (30, 200),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (200, 200, 200), 1, cv2.LINE_AA)
+                            cv2.imshow("PocketVR PC Worker", idle)
+                            k = cv2.waitKey(100) & 0xFF
+                            if k in (ord('q'), 27):
+                                break
+                        continue
 
             t0 = time.time()
             with state.lock:
@@ -288,7 +354,6 @@ def run_server(port: int, fps_limit: int, show_preview: bool):
                 qual = state.jpeg_quality
                 addr_str = state.client_addr or ""
 
-            # Render frame on PC
             if mode == 3 and sct and monitor:
                 raw = np.array(sct.grab(monitor))
                 frame = cv2.cvtColor(raw, cv2.COLOR_BGRA2BGR)
@@ -303,7 +368,6 @@ def run_server(port: int, fps_limit: int, show_preview: bool):
                     desk = cv2.resize(desk, (640, 360), interpolation=cv2.INTER_LINEAR)
                     warp_desktop_into_3d(frame, desk, rot, fov)
             else:
-                # Mode 1: MR Passthrough + 3D World + PC Hand Tracking
                 if cam is not None:
                     frame = cv2.resize(cam, (w, h), interpolation=cv2.INTER_LINEAR)
                     if mp_hands is not None:
@@ -317,12 +381,11 @@ def run_server(port: int, fps_limit: int, show_preview: bool):
                     frame[:, :] = (24, 18, 32)
                 draw_3d_grid_and_cube(frame, rot, fov, t0 - t_start, draw_floor=(cam is None))
 
-            # Subtle status HUD top-left
             mode_names = {1: "MR+3D", 2: "VR+Desktop", 3: "Direct Desktop"}
-            cv2.putText(frame, f"PC VR [{mode_names.get(mode, '')}] {live_fps:.0f}fps Q={qual}",
+            role_tag = "LAN-Worker" if connect_mode else "PC-Server"
+            cv2.putText(frame, f"{role_tag} [{mode_names.get(mode, '')}] {live_fps:.0f}fps Q={qual}",
                         (16, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (160, 255, 220), 2, cv2.LINE_AA)
 
-            # Encode & send to phone
             ok, enc = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), qual])
             if ok and conn is not None:
                 data = enc.tobytes()
@@ -341,9 +404,9 @@ def run_server(port: int, fps_limit: int, show_preview: bool):
 
             if show_preview:
                 prev = cv2.resize(frame, (640, 360))
-                cv2.putText(prev, f"Phone: {addr_str} | Keys: [1]MR [2]VR+Desk [3]Desk [+/-]Qual [Q]Quit",
+                cv2.putText(prev, f"Peer: {addr_str} | Keys: [1]MR [2]VR+Desk [3]Desk [+/-]Qual [Q]Quit",
                             (10, 348), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (230, 230, 230), 1, cv2.LINE_AA)
-                cv2.imshow("PocketVR PC Server", prev)
+                cv2.imshow("PocketVR PC Worker", prev)
                 k = cv2.waitKey(1) & 0xFF
                 if k in (ord('q'), 27):
                     break
@@ -368,15 +431,17 @@ def run_server(port: int, fps_limit: int, show_preview: bool):
                 conn.close()
             except Exception:
                 pass
-        srv.close()
+        if srv is not None:
+            srv.close()
         if show_preview:
             cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="PocketVR PC Offload VR Server")
+    ap = argparse.ArgumentParser(description="PocketVR PC Offload Worker / Server")
     ap.add_argument("--port", type=int, default=9876, help="TCP stream port (default 9876)")
     ap.add_argument("--fps", type=int, default=45, help="Target stream FPS (default 45)")
+    ap.add_argument("--connect", type=str, default="", help="Connect to Phone LAN Host ('auto' or phone IP)")
     ap.add_argument("--no-preview", action="store_true", help="Disable PC preview window")
     args = ap.parse_args()
-    run_server(args.port, args.fps, not args.no_preview)
+    run_worker(args.port, args.fps, not args.no_preview, args.connect.strip())

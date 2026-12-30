@@ -468,7 +468,6 @@ public class NvCam {
     public volatile float fovOverrideDeg = 0f;     // v3.285: 0 = as the phone reports it; otherwise this (degrees)
     public float fovEff() { float o = fovOverrideDeg; return o > 20f && o < 130f ? (float) Math.toRadians(o) : hFov; }
     public volatile NvPcLink pcLink;               // v4.0: PC offload VR streaming (forwards camera frames & skips local hand inference when active)
-    public volatile NvLanHost lanHost;             // v4.1: LAN Host MJPEG server on phone
     public volatile long detPaceMs = 0;
     public volatile int ecoMode = 0;              // 0 cool, 1 warm, 2 hot (set by the activity): when warm, the hand is looked for less often WHILE IT IS STILL (it is tracked by the picture's motion in between)
     public volatile long stillPaceMs = 0;         // 0 = the hand moves; else how long the model may rest between two looks because the hand has been still for a while
@@ -715,7 +714,6 @@ public class NvCam {
             lastDet = now;
             long c0 = System.nanoTime();
             final Bitmap bmp = yuvToBitmap(img, this);
-            { NvLanHost lh = lanHost; if (lh != null && lh.active && lh.getClients() > 0) lh.offerCameraBitmap(bmp); }
             convMs += ((System.nanoTime() - c0) / 1e6f - convMs) * 0.2f;
             final long ts = now;
             final float arB = (float) bmp.getWidth() / Math.max(1, bmp.getHeight());     // (read now: the hand model recycles the picture)

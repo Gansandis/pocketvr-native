@@ -17,11 +17,9 @@ import android.widget.TextView;
 
 /**
  * Pre-launch & in-session Mode Switcher overlay for PocketVR.
- * Lets the user choose between:
  *   0 = Standalone (Phone VR/MR)
- *   1 = PC Link Client (PC offloads rendering -> phone display; Wi-Fi Auto / Manual IP / USB)
- *   2 = LAN Host (Phone hosts HTTP/MJPEG stream + remote control on Wi-Fi LAN)
- * before starting VR, and reopen anytime from inside VR to switch modes live.
+ *   1 = PC Link Client (Phone connects to PC server over Wi-Fi / Manual IP / USB)
+ *   2 = LAN Host Offload (Phone opens TCP :9876 on LAN so a PC/worker connects to it and processes VR for the phone)
  */
 public final class NvLauncher {
     public static final int MODE_STANDALONE = 0;
@@ -36,6 +34,7 @@ public final class NvLauncher {
     private final Callback cb;
     private final FrameLayout overlay;
     private final TextView tvIpInfo;
+    private final TextView tvLanHint;
     private final LinearLayout[] modeCards = new LinearLayout[3];
     private final LinearLayout pcOptsBox;
     private final EditText etPcIp;
@@ -68,14 +67,13 @@ public final class NvLauncher {
         root.setPadding(pad, dp(14), pad, dp(14));
         scroll.addView(root, new FrameLayout.LayoutParams(-1, -2));
 
-        // Header row
         LinearLayout hdr = new LinearLayout(ctx);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
 
         TextView title = new TextView(ctx);
-        title.setText("PocketVR v4.1");
+        title.setText("PocketVR v4.2");
         title.setTextColor(Color.WHITE);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         title.setTypeface(null, Typeface.BOLD);
@@ -87,7 +85,7 @@ public final class NvLauncher {
         hdr.addView(tvIpInfo, new LinearLayout.LayoutParams(-2, -2));
 
         TextView sub = new TextView(ctx);
-        sub.setText("เลือกโหมดการทำงานก่อนเริ่ม (สามารถกดปุ่ม \"โหมด\" หรือสลับในเมนู VR หลังเข้าได้ตลอดเวลา)");
+        sub.setText("เลือกโหมดก่อนเริ่มใช้งาน (สลับโหมดหลังเข้า VR ได้ตลอดเวลาผ่านปุ่ม \"โหมด\" หรือเมนู VR)");
         sub.setTextColor(0xFFA8B3C5);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
@@ -95,17 +93,16 @@ public final class NvLauncher {
         subLp.bottomMargin = dp(10);
         root.addView(sub, subLp);
 
-        // 3 Mode Cards horizontally (landscape-friendly)
         LinearLayout cardsRow = new LinearLayout(ctx);
         cardsRow.setOrientation(LinearLayout.HORIZONTAL);
         root.addView(cardsRow, new LinearLayout.LayoutParams(-1, -2));
 
         modeCards[0] = makeModeCard(MODE_STANDALONE, "โหมดมือถือ (Standalone)",
-                "รันทั้งหมดบนมือถือ\nMR กล้อง + มือ + เกม + หน้าต่างลอย");
+                "รันและประมวลผลทั้งหมดบนมือถือ\nMR กล้อง + มือ + เกม + หน้าต่างลอย");
         modeCards[1] = makeModeCard(MODE_PC_LINK, "เชื่อมต่อคอม (PC Link)",
-                "คอมเรนเดอร์ VR ส่งภาพเต็มจอเข้ามือถือ\nมือถือส่งไจโร+กล้องกลับคอม");
-        modeCards[2] = makeModeCard(MODE_LAN_HOST, "แลนโฮสต์ (LAN Host)",
-                "เปิดเซิร์ฟเวอร์บนมือถือ (พอร์ต 8080)\nให้คอม/เครื่องอื่นในวง Wi-Fi ดูและคุมได้");
+                "มือถือเชื่อมไปหาคอม (Wi-Fi / USB)\nคอมเรนเดอร์ VR แล้วส่งภาพกลับ");
+        modeCards[2] = makeModeCard(MODE_LAN_HOST, "แลนโฮสต์ (ให้เครื่องอื่นประมวลผลแทน)",
+                "มือถือเปิดห้องรอรับบน LAN (:9876)\nให้คอมเชื่อมเข้ามาประมวลผล VR แทน (ไม่ติด Firewall)");
 
         for (int i = 0; i < 3; i++) {
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -1, 1f);
@@ -113,7 +110,7 @@ public final class NvLauncher {
             cardsRow.addView(modeCards[i], clp);
         }
 
-        // PC Link extra options (shown when PC Link is selected)
+        // PC Link client options
         pcOptsBox = new LinearLayout(ctx);
         pcOptsBox.setOrientation(LinearLayout.HORIZONTAL);
         pcOptsBox.setGravity(Gravity.CENTER_VERTICAL);
@@ -143,7 +140,17 @@ public final class NvLauncher {
         ipLp.leftMargin = dp(10);
         pcOptsBox.addView(etPcIp, ipLp);
 
-        // Bottom controls row: Stereo toggle + Start button
+        // LAN Host hint banner
+        tvLanHint = new TextView(ctx);
+        tvLanHint.setTextColor(0xFF9CE8B0);
+        tvLanHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvLanHint.setBackground(roundBg(0xFF10241A, 0xFF287A46, 10));
+        tvLanHint.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams lhLp = new LinearLayout.LayoutParams(-1, -2);
+        lhLp.topMargin = dp(10);
+        root.addView(tvLanHint, lhLp);
+
+        // Bottom controls
         LinearLayout bottom = new LinearLayout(ctx);
         bottom.setOrientation(LinearLayout.HORIZONTAL);
         bottom.setGravity(Gravity.CENTER_VERTICAL);
@@ -195,8 +202,11 @@ public final class NvLauncher {
         if (curIp != null && !curIp.equals(etPcIp.getText().toString())) {
             etPcIp.setText(curIp);
         }
-        String ip = NvLanHost.detectLocalIp();
-        tvIpInfo.setText(ip.isEmpty() ? "Wi-Fi: ยังไม่ได้เชื่อมต่อ" : ("IP มือถือ: " + ip + " (LAN Host :8080)"));
+        String ip = NvPcLink.detectLocalIp();
+        tvIpInfo.setText(ip.isEmpty() ? "Wi-Fi: ยังไม่ได้เชื่อมต่อ" : ("IP มือถือ: " + ip + ":9876"));
+        tvLanHint.setText(ip.isEmpty()
+                ? "ต่อ Wi-Fi วงเดียวกับคอม แล้วรัน pc\\run_connect_phone.bat บนคอมเพื่อให้คอมเชื่อมเข้ามาประมวลผลแทน"
+                : ("เมื่อกดเริ่ม มือถือจะเปิดพอร์ต " + ip + ":9876 — บนคอมรัน pc\\run_connect_phone.bat เพื่อเชื่อมเข้ามาประมวลผล VR แทนอัตโนมัติ"));
         refreshUi();
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
@@ -254,6 +264,7 @@ public final class NvLauncher {
                     12));
         }
         pcOptsBox.setVisibility(selectedMode == MODE_PC_LINK ? View.VISIBLE : View.GONE);
+        tvLanHint.setVisibility(selectedMode == MODE_LAN_HOST ? View.VISIBLE : View.GONE);
         btnConnType.setText(useUsb ? "การเชื่อม: สาย USB (adb reverse)" : "การเชื่อม: Wi-Fi อัตโนมัติ");
         etPcIp.setEnabled(!useUsb);
         etPcIp.setAlpha(useUsb ? 0.45f : 1f);
