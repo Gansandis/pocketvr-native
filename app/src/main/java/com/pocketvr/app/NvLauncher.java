@@ -42,7 +42,7 @@ public final class NvLauncher {
     private final Button btnStereo;
     private final Button btnStart;
 
-    private int selectedMode = MODE_STANDALONE;
+    private int selectedMode = MODE_LAN_HOST;
     private boolean useUsb = false;
     private boolean stereo = false;
     private boolean startedOnce = false;
@@ -52,7 +52,7 @@ public final class NvLauncher {
         this.cb = cb;
 
         overlay = new FrameLayout(ctx);
-        overlay.setBackgroundColor(0xEB0B0F17);
+        overlay.setBackgroundColor(0xCC090E18);
         overlay.setClickable(true);
         overlay.setFocusable(true);
 
@@ -73,7 +73,7 @@ public final class NvLauncher {
         root.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
 
         TextView title = new TextView(ctx);
-        title.setText("PocketVR v4.2");
+        title.setText("PocketVR v5.0 • Liquid Glass");
         title.setTextColor(Color.WHITE);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         title.setTypeface(null, Typeface.BOLD);
@@ -114,7 +114,7 @@ public final class NvLauncher {
         pcOptsBox = new LinearLayout(ctx);
         pcOptsBox.setOrientation(LinearLayout.HORIZONTAL);
         pcOptsBox.setGravity(Gravity.CENTER_VERTICAL);
-        pcOptsBox.setBackground(roundBg(0xFF151D2B, 0xFF2D4366, 10));
+        pcOptsBox.setBackground(roundBg(0x99162236, 0x88A8D8FF, 18));
         pcOptsBox.setPadding(dp(12), dp(8), dp(12), dp(8));
         LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(-1, -2);
         pcLp.topMargin = dp(10);

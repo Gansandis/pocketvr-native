@@ -907,7 +907,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         for (Win w : wins) if (w.c instanceof NvVideo) ((NvVideo) w.c).glLost();
         progPc = prog(
             "attribute vec2 p; varying vec2 uv; void main(){ gl_Position=vec4(p,0.,1.); uv=vec2(p.x*0.5+0.5, 0.5-p.y*0.5); }",
-            "precision mediump float; uniform sampler2D tex; uniform float ov; varying vec2 uv; void main(){ vec4 c=texture2D(tex,uv); if(ov>0.5){ float l=max(c.r,max(c.g,c.b)); float a=smoothstep(0.04,0.14,l); gl_FragColor=vec4(c.rgb,a); } else { gl_FragColor=c; } }");
+            "precision mediump float; uniform sampler2D tex; uniform float ov; varying vec2 uv; void main(){ vec4 c=texture2D(tex,uv); if(ov>0.5){ float l=max(c.r,max(c.g,c.b)); float a=smoothstep(0.015,0.05,l); gl_FragColor=vec4(c.rgb,a); } else { gl_FragColor=c; } }");
         progCam = prog(
             "attribute vec2 p; uniform float zs; varying vec2 pp; void main(){ gl_Position=vec4(p*zs,0.,1.); pp=p; }",
             "#extension GL_OES_EGL_image_external : require\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
