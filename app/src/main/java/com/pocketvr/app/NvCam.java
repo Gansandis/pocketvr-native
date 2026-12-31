@@ -706,7 +706,7 @@ public class NvCam {
                     float[] ph = pc.getPcHands();
                     if (ph != null && ph.length >= 1) {
                         result = ph;
-                        resultTime = now;
+                        resultCapT = now;
                         if (ph[0] >= 1f) lastSeenHand = now;
                         detCount++;
                         if (detT0 == 0) detT0 = now;
