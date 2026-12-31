@@ -41,6 +41,7 @@ public final class NvPcLink {
     private static final byte PKT_CAM = 0x02;
     private static final byte PKT_META = 0x03;
     private static final byte PKT_FRAME = 0x10;
+    private static final byte PKT_OVERLAY = 0x11;
 
     public volatile boolean active = false;
     public volatile boolean hostMode = false;               // false = connect to PC; true = Phone hosts LAN server for worker to connect & process
@@ -57,6 +58,7 @@ public final class NvPcLink {
     public volatile float rxFps = 0f;
     public volatile float pingMs = 0f;
     public volatile int rxW = 0, rxH = 0;
+    public volatile boolean frameIsOverlay = false;
     public volatile String status = "ปิด";
 
     private volatile Bitmap latestFrame = null;
@@ -441,7 +443,8 @@ public final class NvPcLink {
                     if (len <= 0 || len > 4 * 1024 * 1024) break;
                     if (rxBuf.length < len) rxBuf = new byte[Math.max(len, rxBuf.length * 2)];
                     in.readFully(rxBuf, 0, len);
-                    if (type == PKT_FRAME) {
+                    if (type == PKT_FRAME || type == PKT_OVERLAY) {
+                        boolean isOv = (type == PKT_OVERLAY);
                         Bitmap bmp = BitmapFactory.decodeByteArray(rxBuf, 0, len, opts);
                         if (bmp != null) {
                             long now = System.currentTimeMillis();
@@ -450,6 +453,7 @@ public final class NvPcLink {
                             synchronized (frameLock) {
                                 Bitmap old = latestFrame;
                                 latestFrame = bmp;
+                                frameIsOverlay = isOv;
                                 lastFrameMs = now;
                                 frameSeq++;
                                 if (old != null && old != bmp) {

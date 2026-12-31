@@ -907,7 +907,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         for (Win w : wins) if (w.c instanceof NvVideo) ((NvVideo) w.c).glLost();
         progPc = prog(
             "attribute vec2 p; varying vec2 uv; void main(){ gl_Position=vec4(p,0.,1.); uv=vec2(p.x*0.5+0.5, 0.5-p.y*0.5); }",
-            "precision mediump float; uniform sampler2D tex; varying vec2 uv; void main(){ gl_FragColor=texture2D(tex,uv); }");
+            "precision mediump float; uniform sampler2D tex; uniform float ov; varying vec2 uv; void main(){ vec4 c=texture2D(tex,uv); if(ov>0.5){ float l=max(c.r,max(c.g,c.b)); float a=smoothstep(0.04,0.14,l); gl_FragColor=vec4(c.rgb,a); } else { gl_FragColor=c; } }");
         progCam = prog(
             "attribute vec2 p; uniform float zs; varying vec2 pp; void main(){ gl_Position=vec4(p*zs,0.,1.); pp=p; }",
             "#extension GL_OES_EGL_image_external : require\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
@@ -3343,6 +3343,11 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     private boolean drawPcFrame() {
         NvPcLink pc = pcLink;
         if (pc == null || !pc.hasFrame() || progPc == 0) return false;
+        boolean overlay = pc.frameIsOverlay;
+        if (overlay) {
+            // Mode 1 (MR): keep phone's native full-HD GPU camera passthrough underneath PC 3D overlay
+            drawCamera(false);
+        }
         int seq = pc.getFrameSeq();
         if (pcTex[0] == 0) {
             GLES20.glGenTextures(1, pcTex, 0);
@@ -3362,10 +3367,17 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 pcTexSeq = seq;
             }
         }
-        GLES20.glDisable(GLES20.GL_BLEND);
+        if (overlay) {
+            GLES20.glEnable(GLES20.GL_BLEND);
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        } else {
+            GLES20.glDisable(GLES20.GL_BLEND);
+        }
         GLES20.glUseProgram(progPc);
         GLES20.glUniform1i(ul(progPc, "tex"), 0);
+        GLES20.glUniform1f(ul(progPc, "ov"), overlay ? 1f : 0f);
         drawQuad(progPc);
+        if (overlay) GLES20.glDisable(GLES20.GL_BLEND);
         return true;
     }
 

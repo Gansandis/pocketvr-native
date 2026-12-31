@@ -48,6 +48,7 @@ PKT_POSE = 0x01
 PKT_CAM = 0x02
 PKT_META = 0x03
 PKT_FRAME = 0x10
+PKT_OVERLAY = 0x11
 
 PC_DISCOVERY_PORT = 9877
 PHONE_HOST_DISCOVERY_PORT = 9878
@@ -390,29 +391,28 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                     desk = cv2.resize(desk, (1280, 720), interpolation=cv2.INTER_AREA)
                     warp_desktop_into_3d(frame, desk, rot, fov)
             else:
-                if cam is not None:
-                    frame = cv2.resize(cam, (w, h), interpolation=cv2.INTER_CUBIC)
-                    if mp_hands is not None:
-                        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                        res = mp_hands.process(rgb)
-                        if res.multi_hand_landmarks:
-                            for lm in res.multi_hand_landmarks:
-                                mp_draw.draw_landmarks(frame, lm, mp.solutions.hands.HAND_CONNECTIONS)
-                else:
-                    frame = np.zeros((h, w, 3), dtype=np.uint8)
-                    frame[:, :] = (24, 18, 32)
-                draw_3d_grid_and_cube(frame, rot, fov, t0 - t_start, draw_floor=(cam is None))
+                # Mode 1 (MR+3D): render crisp 3D + optional PC hands on pure black overlay (PKT_OVERLAY)
+                # so the phone composites it over its own native full-HD GPU camera with zero pixelation!
+                frame = np.zeros((h, w, 3), dtype=np.uint8)
+                if cam is not None and mp_hands is not None:
+                    rgb = cv2.cvtColor(cam, cv2.COLOR_BGR2RGB)
+                    res = mp_hands.process(rgb)
+                    if res.multi_hand_landmarks:
+                        for lm in res.multi_hand_landmarks:
+                            mp_draw.draw_landmarks(frame, lm, mp.solutions.hands.HAND_CONNECTIONS)
+                draw_3d_grid_and_cube(frame, rot, fov, t0 - t_start, draw_floor=False)
 
-            mode_names = {1: "MR+3D", 2: "VR+Desktop", 3: "Direct Desktop"}
+            mode_names = {1: "MR+3D (HD Cam)", 2: "VR+Desktop", 3: "Direct Desktop"}
             role_tag = "LAN-Worker" if connect_mode else "PC-Server"
             cv2.putText(frame, f"{role_tag} [{mode_names.get(mode, '')}] {w}x{h} {live_fps:.0f}fps Q={qual}",
                         (16, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (160, 255, 220), 2, cv2.LINE_AA)
 
+            pkt_out = PKT_OVERLAY if mode == 1 else PKT_FRAME
             ok, enc = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), qual])
             if ok and conn is not None:
                 data = enc.tobytes()
                 try:
-                    conn.sendall(struct.pack(">BI", PKT_FRAME, len(data)) + data)
+                    conn.sendall(struct.pack(">BI", pkt_out, len(data)) + data)
                 except OSError:
                     with state.lock:
                         state.connected = False
@@ -425,7 +425,12 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                 fps_t0 = now
 
             if show_preview:
-                prev = cv2.resize(frame, (640, 360))
+                if mode == 1 and cam is not None:
+                    bg = cv2.resize(cam, (640, 360), interpolation=cv2.INTER_LINEAR)
+                    ov = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_LINEAR)
+                    prev = np.where(ov.max(axis=2, keepdims=True) > 20, ov, bg)
+                else:
+                    prev = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
                 cv2.putText(prev, f"Peer: {addr_str} | [1]MR [2]VR+Desk [3]Desk [R]Res [+/-]Qual [Q]Quit",
                             (10, 348), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (230, 230, 230), 1, cv2.LINE_AA)
                 cv2.imshow("PocketVR PC Worker", prev)
