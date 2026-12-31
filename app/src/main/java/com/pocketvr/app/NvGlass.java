@@ -39,7 +39,7 @@ final class NvGlass {
 
         // 1) Frosted translucent body (cool luminous slate-ice)
         p.setShader(new LinearGradient(
-                r.left, r.top, r.right * 0.25f + r.left * 0.75f, r.bottom,
+                0, r.top, 0, r.bottom,
                 new int[]{(aTop << 24) | 0x52607A, (a << 24) | 0x2F3B52, (aBot << 24) | 0x1E273A},
                 new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
         p.setStyle(Paint.Style.FILL);
@@ -47,30 +47,14 @@ final class NvGlass {
 
         // 2) Top glossy specular refraction sheen
         p.setShader(new LinearGradient(
-                0, r.top, 0, r.top + r.height() * 0.44f,
-                new int[]{0x48FFFFFF, 0x16DCEEFF, 0x00FFFFFF},
-                new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
+                0, r.top, 0, r.top + r.height() * 0.42f,
+                0x46FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
         cv.drawRoundRect(r, rad, rad, p);
 
-        // 3) Subtle bottom cool-glass internal bounce
+        // 3) Crisp outer Liquid Glass specular rim (brightest at top & bottom)
         p.setShader(new LinearGradient(
-                0, r.bottom - r.height() * 0.24f, 0, r.bottom,
-                0x00FFFFFF, 0x1CB8DCFF, Shader.TileMode.CLAMP));
-        cv.drawRoundRect(r, rad, rad, p);
-
-        // 4) Soft inner frosted highlight ring
-        RectF inner = new RectF(r.left + 1.5f * u, r.top + 1.5f * u, r.right - 1.5f * u, r.bottom - 1.5f * u);
-        if (inner.width() > 4f && inner.height() > 4f) {
-            p.setShader(new LinearGradient(0, inner.top, 0, inner.bottom, 0x55FFFFFF, 0x14A8D4FF, Shader.TileMode.CLAMP));
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(1.0f * u);
-            cv.drawRoundRect(inner, Math.max(0f, rad - 1.5f * u), Math.max(0f, rad - 1.5f * u), p);
-        }
-
-        // 5) Crisp outer Liquid Glass specular rim (brightest at top & diagonal edge)
-        p.setShader(new LinearGradient(
-                r.left, r.top, r.right * 0.35f + r.left * 0.65f, r.bottom,
-                new int[]{0xEBFFFFFF, 0x62C8E4FF, 0x99FFFFFF},
+                0, r.top, 0, r.bottom,
+                new int[]{0xEBFFFFFF, 0x5CC8E4FF, 0x94FFFFFF},
                 new float[]{0f, 0.50f, 1f}, Shader.TileMode.CLAMP));
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(2.0f * u);
