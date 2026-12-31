@@ -1011,22 +1011,24 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             "  vec3 cFf = vec3(0.60, 0.74, 0.90), cRf = mix(vec3(0.92, 0.97, 1.0), vec3(0.97, 1.0, 1.0), Pf);" +
             "  gl_FragColor = vec4(min(cFf*aFf + cRf*aRf, vec3(aTf)), aTf)*ha; return;" +
             " }" +
-            " if (gl > 3.5) {" +                                              // v5.2: Reference Frosted-Glass Hand Silhouette: smooth translucent frosted smoke-glass body + inner Fresnel rim + crisp pure-white glowing contour (zero pink/blue fringe) fading softly at the wrist
+            " if (gl > 3.5) {" +                                              // v5.3.1: True Reference 3D Frosted-Glass Hand (matches 1000485140 & 1000486578): rich translucent smoky-glass body + volumetric inner Fresnel gradient + crisp pure-white glowing rim + soft wrist fade
             "  float mq = s(0.,0.)*0.25 + (s(1.,0.)+s(-1.,0.)+s(0.,1.)+s(0.,-1.))*0.125 + (s(1.,1.)+s(-1.,1.)+s(1.,-1.)+s(-1.,-1.))*0.0625;" +
-            "  float mw = tq(vec2(0.))*0.20 + (tq(vec2(4.,0.))+tq(vec2(-4.,0.))+tq(vec2(0.,4.))+tq(vec2(0.,-4.)))*0.12 + (tq(vec2(8.,0.))+tq(vec2(-8.,0.))+tq(vec2(0.,8.))+tq(vec2(0.,-8.)))*0.08;" +
+            "  float mw = tq(vec2(0.))*0.16 + (tq(vec2(5.,0.))+tq(vec2(-5.,0.))+tq(vec2(0.,5.))+tq(vec2(0.,-5.)))*0.10 + (tq(vec2(10.,0.))+tq(vec2(-10.,0.))+tq(vec2(0.,10.))+tq(vec2(0.,-10.))+tq(vec2(7.,7.))+tq(vec2(-7.,7.))+tq(vec2(7.,-7.))+tq(vec2(-7.,-7.)))*0.055;" +
             "  vec2 q4 = vec2(uv.x*hs.y, uv.y);" +
             "  float f4 = hf(h0, q4); if (hs.z > 1.5) f4 = max(f4, hf(h1, q4));" +
-            "  float ins = smoothstep(0.40, 0.62, mq);" +
-            "  float fresnel = ins * (1.0 - smoothstep(0.52, 0.96, mw));" +
+            "  float ins = smoothstep(0.32, 0.58, mq);" +
+            "  float fresnel = ins * (1.0 - smoothstep(0.42, 0.96, mw));" +
             "  float rim = 1.0 - smoothstep(0.02, 0.22, abs(mq - 0.50));" +
-            "  float bloom = 0.26 * smoothstep(0.04, 0.48, mw) * (1.0 - smoothstep(0.36, 0.52, mq));" +
-            "  float dk = 0.24 * (1.0 - smoothstep(0.0, 0.18, abs(mq - 0.28)));" +
-            "  float aFill = ins * 0.26 + fresnel * 0.22;" +
-            "  float aRim = max(rim * 0.92, bloom);" +
-            "  float aTot = clamp(aFill + aRim + dk, 0.0, 1.0);" +
-            "  vec3 colFill = vec3(0.76, 0.80, 0.86);" +
-            "  vec3 colRim = vec3(0.98, 0.99, 1.00);" +
-            "  vec3 rgb = min(colFill * aFill + colRim * aRim, vec3(aTot));" +
+            "  float bloom = 0.24 * smoothstep(0.04, 0.46, mw) * (1.0 - smoothstep(0.34, 0.50, mq));" +
+            "  float dk = 0.22 * (1.0 - smoothstep(0.0, 0.18, abs(mq - 0.28)));" +
+            "  float aBody = ins * 0.48;" +
+            "  float aFres = fresnel * 0.34;" +
+            "  float aRim = max(rim * 0.95, bloom);" +
+            "  float aTot = clamp(aBody + aFres + aRim + dk, 0.0, 1.0);" +
+            "  vec3 colBody = vec3(0.68, 0.72, 0.78);" +
+            "  vec3 colFres = vec3(0.92, 0.96, 1.00);" +
+            "  vec3 colRim = vec3(0.99, 1.00, 1.00);" +
+            "  vec3 rgb = min(colBody * aBody + colFres * aFres + colRim * aRim, vec3(aTot));" +
             "  gl_FragColor = vec4(rgb, aTot) * f4 * ha; return;" +
             " }" +
             " float m = s(0.,0.)*0.25 + (s(1.,0.)+s(-1.,0.)+s(0.,1.)+s(0.,-1.))*0.125 + (s(1.,1.)+s(-1.,1.)+s(1.,-1.)+s(-1.,-1.))*0.0625;" +
@@ -3311,7 +3313,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, refTex[0]);
         GLES20.glUniform1i(ul(progRing, "tex"), 0);
         GLES20.glUniform2f(ul(progRing, "px"), 1f / maskW, 1f / maskH);
-        GLES20.glUniform1f(ul(progRing, "rad"), skel == 7 ? 2.6f : (skel == 6 ? 4.0f : 3.0f));     // v5.3: tighter pixel-hug contour for skel 7
+        GLES20.glUniform1f(ul(progRing, "rad"), skel == 7 ? 3.2f : (skel == 6 ? 4.0f : 3.0f));     // v5.3.1: smooth full frosted-glass silhouette
         GLES20.glUniform1f(ul(progRing, "ha"), handAlpha);
         // for the glass look: where each wrist is and which way the hand points (in picture-height units), so the film and the line melt away down the forearm
         float asp = (float) sceneW / Math.max(1, sceneH);
@@ -3583,9 +3585,9 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         try { ilyUpdate(now); } catch (Throwable ignored) { ilyProg = 0f; }
         final boolean hide3 = h3.mode > 0 && h3.hideCam;     // 3D mode: the camera's own outline / skeleton of the hand is not shown, the 3D hand is
         cam.noCut = hide3 || (skel >= 5 && !tipFix);                                    // ... and the heavy cutting of the hand out of the camera's pixels is not done at all
-        if ((skel == 5 || skel == 6) && !hide3) {
-            try { renderShapeMask(dispDraw); } catch (Throwable ignored) { maskReady = false; }   // pure 21-point geometry modes (no camera pixel check)
-        } else if (((skel >= 2 && skel <= 4) || skel == 7) && !hide3) {
+        if (skel >= 5 && !hide3) {
+            try { renderShapeMask(dispDraw); } catch (Throwable ignored) { maskReady = false; }   // full anatomical hand silhouette (zero skin-colour dropouts, 100% solid 5 fingers + palm)
+        } else if (skel >= 2 && skel <= 4 && !hide3) {
             renderMask(dispDraw);
             if (maskReady) {                                          // the same for every hand mode: the shape is checked against the skin colour of the camera picture, so it sticks to the real hand
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, refFbo[0]);

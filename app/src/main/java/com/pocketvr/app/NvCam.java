@@ -709,8 +709,8 @@ public class NvCam {
                         if (ex != null && pb != null) {
                             ex.execute(() -> {
                                 try {
-                                    if (phSnap != null && (System.currentTimeMillis() - skinT > 180L)) {
-                                        try { updateSkin(pb, phSnap); updateLut(pb, phSnap); } catch (Throwable ignored) { }
+                                    if (phSnap != null && (System.currentTimeMillis() - skinT > 250L)) {
+                                        try { updateSkin(pb, phSnap); } catch (Throwable ignored) { }
                                     }
                                     pc.sendCameraBitmap(pb);
                                 }
