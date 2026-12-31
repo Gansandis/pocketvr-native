@@ -46,7 +46,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     public volatile boolean cinema = false;                // dark room: no camera picture, only the windows marked showInCinema
     public volatile float eyeShift = 0.12f;                // VR split view: how far each eye's picture is moved towards the nose (fixes a doubled picture)
     public volatile float lift = 0f;                      // brightens a dark camera picture (0 = off)
-    public volatile float sharpen = 0.5f;                  // camera picture sharpening 0..1
+    public volatile float sharpen = 0.85f;                  // camera picture sharpening 0..1
     private boolean shown(Win w) { return w.visible && (!cinema || w.showInCinema); }
     private final float[] mP = new float[16], mM = new float[16];
     private float tanH = 0.65f, tanV = 0.37f;           // what the windows are drawn with (the field of view you see)
@@ -1231,7 +1231,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     @Override public void onSurfaceChanged(GL10 gl, int w, int h) { vw = w; vh = h; }
 
     private void makeScene(int iw, int ih) {
-        int w = Math.max(320, Math.round(Math.min(iw, 1280) * Math.max(0.6f, Math.min(1f, sceneScale))) & ~1);
+        int w = Math.max(320, Math.round(Math.min(iw, 1920) * Math.max(0.6f, Math.min(1f, sceneScale))) & ~1);
         int h = Math.max(2, Math.round(w * (float) ih / iw));
         if (sceneTex[0] != 0) { GLES20.glDeleteTextures(1, sceneTex, 0); GLES20.glDeleteFramebuffers(1, fbo, 0); }
         GLES20.glGenTextures(1, sceneTex, 0);

@@ -604,7 +604,7 @@ public class NvCam {
                 if (fl != null && fl.length > 0 && ps != null && fl[0] > 0) hFov = (float) (2.0 * Math.atan(ps.getWidth() / (2.0 * fl[0])));
             } catch (Throwable ignored) { }
             StreamConfigurationMap map = cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-            Size prev = pick(map.getOutputSizes(SurfaceTexture.class), 1280, 720, 0);
+            Size prev = pick(map.getOutputSizes(SurfaceTexture.class), 1920, 1080, 0);
             double asp = (double) prev.getWidth() / prev.getHeight();
             Size an = pick(map.getOutputSizes(ImageFormat.YUV_420_888), 640, (int) Math.round(640 / asp), asp);
             if (prev == null || an == null) { lis.onError("no camera size"); return; }

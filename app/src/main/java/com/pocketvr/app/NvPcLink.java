@@ -431,7 +431,7 @@ public final class NvPcLink {
                 DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
                 connected = true;
                 status = (hostMode ? "LAN Host เชื่อม " : "PC ") + peerAddr + " แล้ว";
-                sendMeta(1280, 720, false, 80f);
+                sendMeta(1600, 900, false, 80f);
 
                 long fpsT0 = System.currentTimeMillis();
                 int fpsCnt = 0;

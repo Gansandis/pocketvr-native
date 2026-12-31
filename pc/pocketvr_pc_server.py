@@ -61,13 +61,13 @@ class SharedState:
         self.cam_frame = None
         self.cam_ts = 0.0
         self.pose_ts = 0.0
-        self.target_w = 1280
-        self.target_h = 720
+        self.target_w = 1600
+        self.target_h = 900
         self.fov_deg = 80.0
         self.client_addr = None
         self.connected = False
         self.mode = 1
-        self.jpeg_quality = 85
+        self.jpeg_quality = 90
         self.running = True
         self.discovered_phone_ip = ""
         self.discovered_phone_port = 9876
