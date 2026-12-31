@@ -944,11 +944,15 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             "   float a=smoothstep(0.30,0.60,m); if(a<0.01&&core<0.01){ gl_FragColor=vec4(0.); return; }" +
             "   if(geo>0.5){ a=max(a,core); gl_FragColor=vec4(a,a,a,a)*ha; return; }" +                            // outline modes: the shape alone (steady, no flowing from the colour test)
             "   float sk=skinAt(c0.rgb);" +
-            "   vec2 o1=vec2(px.x*2.,0.), o2=vec2(0.,px.y*2.), o3=vec2(px.x*2.,px.y*2.), o4=vec2(px.x*2.,-px.y*2.);" +
-            "   float sa=(sk*2.+skinAt(texture2D(tex,uv+o1).rgb)+skinAt(texture2D(tex,uv-o1).rgb)+skinAt(texture2D(tex,uv+o2).rgb)+skinAt(texture2D(tex,uv-o2).rgb)" +
-            "    +skinAt(texture2D(tex,uv+o3).rgb)+skinAt(texture2D(tex,uv-o3).rgb)+skinAt(texture2D(tex,uv+o4).rgb)+skinAt(texture2D(tex,uv-o4).rgb))*0.1;" +        // averaged over 9 taps: no speckles, smooth edge
+            "   vec2 o1=vec2(px.x*1.8,0.), o2=vec2(0.,px.y*1.8), o3=vec2(px.x*1.8,px.y*1.8), o4=vec2(px.x*1.8,-px.y*1.8);" +
+            "   vec3 c1=texture2D(tex,uv+o1).rgb, c2=texture2D(tex,uv-o1).rgb, c3=texture2D(tex,uv+o2).rgb, c4=texture2D(tex,uv-o2).rgb;" +
+            "   vec3 c5=texture2D(tex,uv+o3).rgb, c6=texture2D(tex,uv-o3).rgb, c7=texture2D(tex,uv+o4).rgb, c8=texture2D(tex,uv-o4).rgb;" +
+            "   float w1=exp(-dot(c1-c0.rgb,c1-c0.rgb)*20.), w2=exp(-dot(c2-c0.rgb,c2-c0.rgb)*20.), w3=exp(-dot(c3-c0.rgb,c3-c0.rgb)*20.), w4=exp(-dot(c4-c0.rgb,c4-c0.rgb)*20.);" +
+            "   float w5=exp(-dot(c5-c0.rgb,c5-c0.rgb)*20.)*0.7, w6=exp(-dot(c6-c0.rgb,c6-c0.rgb)*20.)*0.7, w7=exp(-dot(c7-c0.rgb,c7-c0.rgb)*20.)*0.7, w8=exp(-dot(c8-c0.rgb,c8-c0.rgb)*20.)*0.7;" +
+            "   float sw=2.0+w1+w2+w3+w4+w5+w6+w7+w8;" +
+            "   float sa=(sk*2.0+skinAt(c1)*w1+skinAt(c2)*w2+skinAt(c3)*w3+skinAt(c4)*w4+skinAt(c5)*w5+skinAt(c6)*w6+skinAt(c7)*w7+skinAt(c8)*w8)/sw;" +        // v5.3: edge-aware bilateral skin filter: smooth inside hand, razor-sharp on real finger boundaries
             "   sk=sa;" +
-            "   a=max(a*smoothstep(0.30,0.62,sk),core); gl_FragColor=vec4(a,a,a,a)*ha; return; }" +
+            "   a=max(a*smoothstep(0.28,0.60,sk),core); gl_FragColor=vec4(a,a,a,a)*ha; return; }" +
             "  float m=texture2D(mk,mu).r*0.25+(texture2D(mk,mu+vec2(mpx.x,0.)).r+texture2D(mk,mu-vec2(mpx.x,0.)).r+texture2D(mk,mu+vec2(0.,mpx.y)).r+texture2D(mk,mu-vec2(0.,mpx.y)).r)*0.125" +
             "   +(texture2D(mk,mu+mpx).r+texture2D(mk,mu-mpx).r+texture2D(mk,mu+vec2(mpx.x,-mpx.y)).r+texture2D(mk,mu+vec2(-mpx.x,mpx.y)).r)*0.0625;" +
             "  float a=smoothstep(0.35,0.65,m); gl_FragColor=vec4(c.rgb*a,a); } else gl_FragColor=c; }");
@@ -1623,7 +1627,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             byte[] lt = cam.lut; long ltT = cam.lutT;
             boolean lo = mode == 2 && lt != null && lt.length == 1024 && System.currentTimeMillis() - ltT < 3000;
             GLES20.glUniform1i(ul(progCam, "lut"), 2);
-            GLES20.glUniform1f(ul(progCam, "geo"), (mode == 2 && skel != 4) ? 1f : 0f);
+            GLES20.glUniform1f(ul(progCam, "geo"), (mode == 2 && skel != 4 && skel != 7 && skel != 2 && skel != 3) ? 1f : 0f);
             GLES20.glUniform1f(ul(progCam, "so"), (mode == 2 && segDraw) ? (segLutUse != 0 ? 2f : 1f) : 0f);
             GLES20.glUniform1i(ul(progCam, "cl"), 3);
             GLES20.glUniform1f(ul(progCam, "tr"), segTr);
@@ -3307,7 +3311,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, refTex[0]);
         GLES20.glUniform1i(ul(progRing, "tex"), 0);
         GLES20.glUniform2f(ul(progRing, "px"), 1f / maskW, 1f / maskH);
-        GLES20.glUniform1f(ul(progRing, "rad"), (skel == 6 || skel == 7) ? 4.0f : 3.0f);     // the soft styles blur the shape a little more, so the line is smoother
+        GLES20.glUniform1f(ul(progRing, "rad"), skel == 7 ? 2.6f : (skel == 6 ? 4.0f : 3.0f));     // v5.3: tighter pixel-hug contour for skel 7
         GLES20.glUniform1f(ul(progRing, "ha"), handAlpha);
         // for the glass look: where each wrist is and which way the hand points (in picture-height units), so the film and the line melt away down the forearm
         float asp = (float) sceneW / Math.max(1, sceneH);
@@ -3579,9 +3583,9 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         try { ilyUpdate(now); } catch (Throwable ignored) { ilyProg = 0f; }
         final boolean hide3 = h3.mode > 0 && h3.hideCam;     // 3D mode: the camera's own outline / skeleton of the hand is not shown, the 3D hand is
         cam.noCut = hide3 || (skel >= 5 && !tipFix);                                    // ... and the heavy cutting of the hand out of the camera's pixels is not done at all
-        if (skel >= 5 && !hide3) {
-            try { renderShapeMask(dispDraw); } catch (Throwable ignored) { maskReady = false; }   // the hand shape is drawn from the 21 model points alone: no camera pixels, so no lag from the cut-out and no mistakes when the room has the colour of the skin
-        } else if (skel >= 2 && skel <= 4 && !hide3) {
+        if ((skel == 5 || skel == 6) && !hide3) {
+            try { renderShapeMask(dispDraw); } catch (Throwable ignored) { maskReady = false; }   // pure 21-point geometry modes (no camera pixel check)
+        } else if (((skel >= 2 && skel <= 4) || skel == 7) && !hide3) {
             renderMask(dispDraw);
             if (maskReady) {                                          // the same for every hand mode: the shape is checked against the skin colour of the camera picture, so it sticks to the real hand
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, refFbo[0]);

@@ -705,9 +705,15 @@ public class NvCam {
                         Bitmap rawBm = yuvToBitmap(img, this);
                         final Bitmap pb = rawBm.copy(Bitmap.Config.ARGB_8888, false);
                         ExecutorService ex = detEx;
+                        final float[] phSnap = (ph != null && ph.length >= 64 && ph[0] >= 1f) ? ph : null;
                         if (ex != null && pb != null) {
                             ex.execute(() -> {
-                                try { pc.sendCameraBitmap(pb); }
+                                try {
+                                    if (phSnap != null && (System.currentTimeMillis() - skinT > 180L)) {
+                                        try { updateSkin(pb, phSnap); updateLut(pb, phSnap); } catch (Throwable ignored) { }
+                                    }
+                                    pc.sendCameraBitmap(pb);
+                                }
                                 finally { try { pb.recycle(); } catch (Throwable ignored) { } detBusy.set(false); }
                             });
                         } else { if (pb != null) try { pb.recycle(); } catch (Throwable ignored) { } detBusy.set(false); }
