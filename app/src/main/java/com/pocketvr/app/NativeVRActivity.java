@@ -197,7 +197,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         @Override public void onAccuracyChanged(android.hardware.Sensor s, int acc) { }
     };
     private final NvUi menu = new NvUi();
-    private VRRenderer.Win wMenu, wClock, wStats, wKeys, wFruit, wSword, wSword3, wGun;
+    private VRRenderer.Win wMenu, wClock, wStats, wKeys, wFruit, wSword, wSword3, wGun, wPcDesk;
     private NvSword3D sword3o;                 // the sword game (its 3D world)
     private NvGunWorld gunWorld;                // the gun game
     private NvGunWindow gunWin;
@@ -261,7 +261,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 savePrefsIfChanged();
                 if (!rigSaved && cam.rig.isLearned()) saveRig();                  // the hand has just been learned: keep it
                 if (hudOn) {
-                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v4.2-offload | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
+                    hud.setText(Tr.t((System.currentTimeMillis() - t0 < 15000 ? (rend.menuGest == 0 ? "กำมือค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : rend.menuGest == 2 ? "แบมือ (พับนิ้วโป้งเข้าฝ่ามือ) ค้างไว้หน้ากล้อง = เปิด/ปิดเมนู\n" : "จีบนิ้วโป้ง+นิ้วกลางค้างไว้ = เปิด/ปิดเมนู\n") : "") + String.format("native v5.1-hybrid | วาด %.0f fps | กล้อง %.0f | ตรวจ %.0f Hz | โมเดล %.0f ms | แปลง %.0f ms | เว้น %d ms | นำหน้า %.0f ms | ตามมือ %s | 🌡 %.0f°C%s | ภาพ %d%%%s",
                             f, cam.camFps, cam.detHz, hands.inferMs, cam.convMs, p, rend.predMs, cam.flowOn ? (cam.flowOk ? "✓" : "–") : "ปิด", tempC, ecoLevel > 0 ? " (ประหยัด " + (ecoLevel == 1 ? "45" : "30") + ")" : "", Math.round(rend.sceneScale * 100f), err.isEmpty() ? "" : "\n! " + err) + (pcLink != null && pcLink.active ? "\n🖥 " + pcLink.status : "") + "\n" + memStr() + winStr() + (lastExit.isEmpty() || System.currentTimeMillis() - t0 > 90000 ? "" : "\n" + lastExit) + (rend.placeDbg.isEmpty() ? "" : "\n" + rend.placeDbg) + (rend.skel >= 2 ? "\n" + rend.segDbg : "") + (rend.ptDbg.isEmpty() ? "" : "\n" + rend.ptDbg) + (rend.relDbg.isEmpty() ? "" : "\n" + rend.relDbg) + (rend.scDbg.isEmpty() ? "" : "\n" + rend.scDbg) + (rend.perfDbg.isEmpty() ? "" : "\n" + rend.perfDbg) + (rend.pf60.isEmpty() ? "" : "\n" + rend.pf60) + (rend.profDbg.isEmpty() ? "" : "\n" + rend.profDbg) + (benchTxt.isEmpty() ? "" : "\n" + benchTxt) + (rend.mnDbg.isEmpty() ? "" : "\n" + rend.mnDbg) + (rend.swDbg.isEmpty() ? "" : "\n" + rend.swDbg) + (VirtualBrowser.dbg.isEmpty() ? "" : "\n" + VirtualBrowser.dbg) + (voice != null && voice.isOn() ? "\n🎙 " + voiceMsg + (heard.isEmpty() ? "" : "\nได้ยิน: " + heard) : "")));
                 } else hud.setText("");
             }
@@ -497,6 +497,12 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         wStats = rend.addWindow(stats, 0.55f);
         stats.onClose = () -> rend.setVisible(wStats, false, 0f, 0f);
         wStats.title = "สถานะ"; wStats.onClose = stats.onClose;
+
+        final NvPcDesktop pcDesk = new NvPcDesktop(pcLink);
+        wPcDesk = rend.addWindow(pcDesk, 1.32f);
+        pcDesk.onClose = () -> rend.setVisible(wPcDesk, false, 0f, 0f);
+        wPcDesk.title = "MR Desktop"; wPcDesk.onClose = pcDesk.onClose;
+        wPcDesk.showInCinema = true;
 
         final NvFruit fruitGame = new NvFruit();
         wFruit = rend.addWindow(fruitGame, 1.0f);
@@ -1302,6 +1308,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
         menu.onMic = () -> toggleVoice();
         menu.onSearch = () -> startMenuSearch();
         menu.dock.add(new NvUi.Btn("🏠", () -> "เมนู", null, () -> menu.open, 0, 0, () -> menu.toggleOpen()));
+        menu.dock.add(new NvUi.Btn("🖥", () -> "MR จอคอม", null, () -> wPcDesk != null && wPcDesk.visible, 0, 0, () -> { if (wPcDesk != null) rend.toggle(wPcDesk, 0f, 6f); }));
         menu.dock.add(new NvUi.Btn("⌨", () -> "คีย์บอร์ด", null, () -> wKeys.visible, 0, 0, () -> rend.toggle(wKeys, 0f, -24f)));
         menu.dock.add(new NvUi.Btn("🥽", () -> "แยกจอ", null, () -> rend.stereo, 0, 0, () -> rend.stereo = !rend.stereo));
         menu.dock.add(new NvUi.Btn("👓", () -> "เลนส์", null, () -> rend.lens > 0, 0, 0, () -> rend.lens = (rend.lens + 1) % 4));
@@ -1485,16 +1492,19 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
                 pcLink.hostMode = false;
                 pcLink.start();
             }
-            menu.toast("สลับเป็นโหมด PC Link (เชื่อมไปหาคอม) แล้ว");
+            if (wPcDesk != null) rend.setVisible(wPcDesk, true, 0f, 6f);
+            menu.toast("สลับเป็นโหมด PC Link + เปิด MR Desktop 3D แล้ว");
         } else if (mode == NvLauncher.MODE_LAN_HOST) {
             if (pcLink != null) {
                 if (pcLink.active) pcLink.stop();
                 pcLink.hostMode = true;
                 pcLink.start();
-                menu.toast("เปิด LAN Host รอเครื่องประมวลผล: " + pcLink.hostEndpoint());
+                if (wPcDesk != null) rend.setVisible(wPcDesk, true, 0f, 6f);
+                menu.toast("เปิด LAN Host + MR Desktop 3D: " + pcLink.hostEndpoint());
             }
         } else {
             if (pcLink != null && pcLink.active) pcLink.stop();
+            if (wPcDesk != null) rend.setVisible(wPcDesk, false, 0f, 0f);
             menu.toast("สลับเป็นโหมดมือถือ (Standalone) แล้ว");
         }
         if (settings != null) settings.markDirty();

@@ -40,8 +40,11 @@ public final class NvPcLink {
     private static final byte PKT_POSE = 0x01;
     private static final byte PKT_CAM = 0x02;
     private static final byte PKT_META = 0x03;
+    private static final byte PKT_MOUSE = 0x04;
     private static final byte PKT_FRAME = 0x10;
     private static final byte PKT_OVERLAY = 0x11;
+    private static final byte PKT_HANDS = 0x12;
+    private static final byte PKT_DESKTOP = 0x13;
 
     public volatile boolean active = false;
     public volatile boolean hostMode = false;               // false = connect to PC; true = Phone hosts LAN server for worker to connect & process
@@ -66,12 +69,24 @@ public final class NvPcLink {
     private volatile long lastFrameMs = 0L;
     private final Object frameLock = new Object();
 
+    private volatile Bitmap latestDesktop = null;
+    private volatile int desktopSeq = 0;
+    private final Object desktopLock = new Object();
+
+    private volatile float[] pcHands = null;
+    private volatile long pcHandsMs = 0L;
+
     private final Object txQueueLock = new Object();
     private final float[] pendingPose = new float[16];
     private float pendingPoseSec = 0f;
     private boolean hasPendingPose = false;
     private byte[] pendingCamJpeg = null;
     private byte[] pendingMetaBytes = null;
+    private boolean hasPendingMouse = false;
+    private float pendingMouseX = 0f, pendingMouseY = 0f;
+    private boolean pendingMouseDown = false;
+    private final byte[] mouseBuf = new byte[9];
+    private final ByteBuffer mouseBb = ByteBuffer.wrap(mouseBuf).order(ByteOrder.BIG_ENDIAN);
 
     private volatile DataOutputStream txOut = null;
     private volatile Socket sock = null;
@@ -154,6 +169,11 @@ public final class NvPcLink {
             lastFrameMs = 0L;
             frameSeq++;
         }
+        synchronized (desktopLock) {
+            if (latestDesktop != null) { try { latestDesktop.recycle(); } catch (Throwable ignored) { } latestDesktop = null; }
+            desktopSeq++;
+        }
+        pcHands = null; pcHandsMs = 0L;
         rxFps = 0f;
         status = "ปิด";
     }
@@ -177,6 +197,44 @@ public final class NvPcLink {
             } catch (Throwable t) {
                 return null;
             }
+        }
+    }
+
+    public boolean hasDesktop() {
+        return active && latestDesktop != null;
+    }
+
+    public int getDesktopSeq() {
+        return desktopSeq;
+    }
+
+    public Bitmap copyLatestDesktop() {
+        synchronized (desktopLock) {
+            if (latestDesktop == null || latestDesktop.isRecycled()) return null;
+            try {
+                return latestDesktop.copy(Bitmap.Config.ARGB_8888, false);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+    }
+
+    public boolean hasPcHands() {
+        return active && connected && pcHands != null && (System.currentTimeMillis() - pcHandsMs) < 1500L;
+    }
+
+    public float[] getPcHands() {
+        return pcHands;
+    }
+
+    public void sendMouse(float nx, float ny, boolean down) {
+        if (!active || !connected) return;
+        synchronized (txQueueLock) {
+            pendingMouseX = Math.max(0f, Math.min(1f, nx));
+            pendingMouseY = Math.max(0f, Math.min(1f, ny));
+            pendingMouseDown = down;
+            hasPendingMouse = true;
+            txQueueLock.notify();
         }
     }
 
@@ -254,9 +312,12 @@ public final class NvPcLink {
             boolean sendPoseNow = false;
             float poseSec = 0f;
             byte[] cam = null;
+            boolean sendMouseNow = false;
+            float mx = 0f, my = 0f;
+            boolean mdown = false;
 
             synchronized (txQueueLock) {
-                while (!stopReq && active && (!connected || txOut == null || (!hasPendingPose && pendingCamJpeg == null && pendingMetaBytes == null))) {
+                while (!stopReq && active && (!connected || txOut == null || (!hasPendingPose && pendingCamJpeg == null && pendingMetaBytes == null && !hasPendingMouse))) {
                     try {
                         txQueueLock.wait(200L);
                     } catch (InterruptedException e) {
@@ -277,6 +338,11 @@ public final class NvPcLink {
                 if (pendingCamJpeg != null) {
                     cam = pendingCamJpeg;
                     pendingCamJpeg = null;
+                }
+                if (hasPendingMouse) {
+                    mx = pendingMouseX; my = pendingMouseY; mdown = pendingMouseDown;
+                    hasPendingMouse = false;
+                    sendMouseNow = true;
                 }
             }
 
@@ -300,6 +366,15 @@ public final class NvPcLink {
                     out.writeByte(PKT_CAM);
                     out.writeInt(cam.length);
                     out.write(cam);
+                }
+                if (sendMouseNow) {
+                    mouseBb.clear();
+                    mouseBb.putFloat(mx);
+                    mouseBb.putFloat(my);
+                    mouseBb.put((byte) (mdown ? 1 : 0));
+                    out.writeByte(PKT_MOUSE);
+                    out.writeInt(9);
+                    out.write(mouseBuf, 0, 9);
                 }
                 out.flush();
             } catch (Throwable t) {
@@ -444,7 +519,45 @@ public final class NvPcLink {
                     if (len <= 0 || len > 4 * 1024 * 1024) break;
                     if (rxBuf.length < len) rxBuf = new byte[Math.max(len, rxBuf.length * 2)];
                     in.readFully(rxBuf, 0, len);
-                    if (type == PKT_FRAME || type == PKT_OVERLAY) {
+                    if (type == PKT_DESKTOP) {
+                        Bitmap bmp = BitmapFactory.decodeByteArray(rxBuf, 0, len, opts);
+                        if (bmp != null) {
+                            long now = System.currentTimeMillis();
+                            rxW = bmp.getWidth();
+                            rxH = bmp.getHeight();
+                            // Clear full-screen override so native 60fps 3D scene & NvPcDesktop render smoothly
+                            synchronized (frameLock) {
+                                if (latestFrame != null) { try { latestFrame.recycle(); } catch (Throwable ignored) { } latestFrame = null; }
+                                lastFrameMs = 0L;
+                            }
+                            synchronized (desktopLock) {
+                                Bitmap old = latestDesktop;
+                                latestDesktop = bmp;
+                                desktopSeq++;
+                                if (old != null && old != bmp) { try { old.recycle(); } catch (Throwable ignored) { } }
+                            }
+                            pingMs = pingMs <= 0f ? (now - prevFrameMs) : pingMs * 0.85f + (now - prevFrameMs) * 0.15f;
+                            prevFrameMs = now;
+                            fpsCnt++;
+                            if (now - fpsT0 >= 1000L) {
+                                rxFps = fpsCnt * 1000f / (now - fpsT0);
+                                fpsCnt = 0;
+                                fpsT0 = now;
+                                status = String.format(Locale.US,
+                                        "%s %s | %.0f fps | %dx%d | %.0f ms%s",
+                                        hostMode ? "LAN Host" : "PC", peerAddr, rxFps, rxW, rxH, pingMs,
+                                        hasPcHands() ? " | PC-Hands" : "");
+                            }
+                        }
+                    } else if (type == PKT_HANDS && len >= 4 && (len % 4) == 0) {
+                        int nf = len / 4;
+                        if (nf >= 1 && nf <= 130) {
+                            float[] arr = new float[nf];
+                            ByteBuffer.wrap(rxBuf, 0, len).order(ByteOrder.BIG_ENDIAN).asFloatBuffer().get(arr);
+                            pcHands = arr;
+                            pcHandsMs = System.currentTimeMillis();
+                        }
+                    } else if (type == PKT_FRAME || type == PKT_OVERLAY) {
                         boolean isOv = (type == PKT_OVERLAY);
                         Bitmap bmp = BitmapFactory.decodeByteArray(rxBuf, 0, len, opts);
                         if (bmp != null) {
