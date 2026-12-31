@@ -497,7 +497,7 @@ public class NvCam {
     private volatile boolean openedGpu = true;
     public volatile int handsN = 1;               // how many hands to look for (1 or 2; two is slower)
     private int openedN = 1;
-    public volatile int detW = 320;               // width of the picture given to the hand model (bigger = steadier points, slower conversion)
+    public volatile int detW = 416;               // width of the picture given to the hand model (bigger = steadier points, slower conversion)
     private long lastSeenHand = 0, lastHandT = 0;
     private int[] pxBuf;
     private long camCount = 0, camT0 = 0, detCount = 0, detT0 = 0, lastDet = 0;
@@ -709,8 +709,13 @@ public class NvCam {
                         if (ex != null && pb != null) {
                             ex.execute(() -> {
                                 try {
-                                    if (phSnap != null && (System.currentTimeMillis() - skinT > 250L)) {
-                                        try { updateSkin(pb, phSnap); } catch (Throwable ignored) { }
+                                    if (phSnap != null) {
+                                        if (System.currentTimeMillis() - skinT > 250L) {
+                                            try { updateSkin(pb, phSnap); } catch (Throwable ignored) { }
+                                        }
+                                        if (!noCut && segOn && !pc.hasHandMask()) {
+                                            try { segStart(pb, phSnap); } catch (Throwable ignored) { }
+                                        }
                                     }
                                     pc.sendCameraBitmap(pb);
                                 }

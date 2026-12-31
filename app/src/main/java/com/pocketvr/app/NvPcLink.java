@@ -2,6 +2,9 @@ package com.pocketvr.app;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
@@ -49,6 +52,7 @@ public final class NvPcLink {
     private static final byte PKT_HANDS = 0x12;
     private static final byte PKT_DESKTOP = 0x13;
     private static final byte PKT_AUDIO = 0x14;
+    private static final byte PKT_HANDMASK = 0x15;
 
     public volatile boolean active = false;
     public volatile boolean hostMode = false;               // false = connect to PC; true = Phone hosts LAN server for worker to connect & process
@@ -79,6 +83,10 @@ public final class NvPcLink {
 
     private volatile float[] pcHands = null;
     private volatile long pcHandsMs = 0L;
+    private volatile Bitmap latestHandMask = null;
+    private volatile int handMaskSeq = 0;
+    private volatile long handMaskMs = 0L;
+    private final Object handMaskLock = new Object();
     private volatile long lastAudioMs = 0L;
     private AudioTrack audioTrack = null;
     private final Object audioLock = new Object();
@@ -470,9 +478,20 @@ public final class NvPcLink {
         discThread.start();
     }
 
+    /** Zero-copy fast blit of latest PC desktop directly onto caller Canvas (no 2MB Bitmap copy/GC!) */
+    public boolean drawLatestDesktop(Canvas cv, RectF dst, Paint p) {
+        synchronized (desktopLock) {
+            if (latestDesktop == null || latestDesktop.isRecycled()) return false;
+            cv.drawBitmap(latestDesktop, null, dst, p);
+            return true;
+        }
+    }
+
     private void netLoop() {
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        BitmapFactory.Options deskOpts = new BitmapFactory.Options();
+        deskOpts.inPreferredConfig = Bitmap.Config.RGB_565;
         byte[] rxBuf = new byte[256 * 1024];
 
         while (!stopReq && active) {
@@ -527,7 +546,7 @@ public final class NvPcLink {
                     if (rxBuf.length < len) rxBuf = new byte[Math.max(len, rxBuf.length * 2)];
                     in.readFully(rxBuf, 0, len);
                     if (type == PKT_DESKTOP) {
-                        Bitmap bmp = BitmapFactory.decodeByteArray(rxBuf, 0, len, opts);
+                        Bitmap bmp = BitmapFactory.decodeByteArray(rxBuf, 0, len, deskOpts);
                         if (bmp != null) {
                             long now = System.currentTimeMillis();
                             rxW = bmp.getWidth();
@@ -553,11 +572,22 @@ public final class NvPcLink {
                                 status = String.format(Locale.US,
                                         "%s %s | %.0f fps | %dx%d | %.0f ms%s",
                                         hostMode ? "LAN Host" : "PC", peerAddr, rxFps, rxW, rxH, pingMs,
-                                        (hasPcHands() ? " | Hands" : "") + (hasAudio() ? " | Audio" : ""));
+                                        (hasPcHands() ? " | Hands" : "") + (hasHandMask() ? " | AI-Mask" : "") + (hasAudio() ? " | Audio" : ""));
                             }
                         }
                     } else if (type == PKT_AUDIO && len > 0) {
                         playAudioPcm(rxBuf, len);
+                    } else if (type == PKT_HANDMASK && len > 0) {
+                        Bitmap mb = BitmapFactory.decodeByteArray(rxBuf, 0, len, opts);
+                        if (mb != null) {
+                            synchronized (handMaskLock) {
+                                Bitmap old = latestHandMask;
+                                latestHandMask = mb;
+                                handMaskSeq++;
+                                handMaskMs = System.currentTimeMillis();
+                                if (old != null && old != mb) { try { old.recycle(); } catch (Throwable ignored) { } }
+                            }
+                        }
                     } else if (type == PKT_HANDS && len >= 4 && (len % 4) == 0) {
                         int nf = len / 4;
                         if (nf >= 1 && nf <= 130) {
@@ -621,6 +651,22 @@ public final class NvPcLink {
         txOut = null;
         connected = false;
         if (s != null) try { s.close(); } catch (Throwable ignored) { }
+    }
+
+    public boolean hasHandMask() {
+        return connected && latestHandMask != null && (System.currentTimeMillis() - handMaskMs) < 1200L;
+    }
+
+    public int getHandMaskSeq() {
+        return handMaskSeq;
+    }
+
+    public boolean uploadHandMaskToBoundTex() {
+        synchronized (handMaskLock) {
+            if (latestHandMask == null || latestHandMask.isRecycled()) return false;
+            android.opengl.GLUtils.texImage2D(android.opengl.GLES20.GL_TEXTURE_2D, 0, latestHandMask, 0);
+            return true;
+        }
     }
 
     public boolean hasAudio() {

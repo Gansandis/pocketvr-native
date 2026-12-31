@@ -68,6 +68,7 @@ PKT_OVERLAY = 0x11
 PKT_HANDS = 0x12
 PKT_DESKTOP = 0x13
 PKT_AUDIO = 0x14
+PKT_HANDMASK = 0x15
 
 PC_DISCOVERY_PORT = 9877
 PHONE_HOST_DISCOVERY_PORT = 9878
@@ -81,6 +82,29 @@ else:
     _user32 = None
 
 
+HAND_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+SEG_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite"
+
+
+def find_seg_model_path() -> Optional[str]:
+    here = Path(__file__).resolve().parent
+    dst = here / "selfie_multiclass_256x256.tflite"
+    if dst.is_file() and dst.stat().st_size > 1_000_000:
+        return str(dst)
+    try:
+        import urllib.request
+        print("[PocketVR v5.5] Downloading Google MediaPipe selfie_multiclass_256x256.tflite (~16 MB) for Neural Hand Cutout...")
+        tmp = here / "selfie_multiclass_256x256.tflite.part"
+        urllib.request.urlretrieve(SEG_MODEL_URL, str(tmp))
+        if tmp.is_file() and tmp.stat().st_size > 1_000_000:
+            tmp.replace(dst)
+            print(f"[PocketVR v5.5] Saved PC neural segmentation model: {dst}")
+            return str(dst)
+    except Exception as e:
+        print(f"[PocketVR v5.5] Auto-download selfie_multiclass failed ({e})")
+    return None
+
+
 def find_hand_model_path() -> Optional[str]:
     here = Path(__file__).resolve().parent
     cands = [
@@ -89,8 +113,21 @@ def find_hand_model_path() -> Optional[str]:
         Path.cwd() / "app" / "src" / "main" / "assets" / "hand_landmarker.task",
     ]
     for c in cands:
-        if c.is_file() and c.stat().st_size > 10000:
+        if c.is_file() and c.stat().st_size > 100_000:
             return str(c)
+    # Auto-download official MediaPipe hand_landmarker.task once so PC Hand Offload works out of the box!
+    dst = here / "hand_landmarker.task"
+    try:
+        import urllib.request
+        print("[PocketVR] Downloading hand_landmarker.task (~7.5 MB) for PC Hand Offload...")
+        tmp = here / "hand_landmarker.task.part"
+        urllib.request.urlretrieve(HAND_MODEL_URL, str(tmp))
+        if tmp.is_file() and tmp.stat().st_size > 100_000:
+            tmp.replace(dst)
+            print(f"[PocketVR] Saved PC hand model: {dst}")
+            return str(dst)
+    except Exception as e:
+        print(f"[PocketVR] Auto-download hand_landmarker.task failed ({e})")
     return None
 
 
@@ -109,6 +146,9 @@ class SharedState:
         self.hands_pkt: Optional[bytes] = None
         self.hands_seq = 0
         self.hands_count = 0
+        self.mask_pkt: Optional[bytes] = None
+        self.mask_seq = 0
+        self.seg_active = False
 
         self.target_w = 960
         self.target_h = 540
@@ -294,7 +334,7 @@ def hand_worker_loop(state: SharedState):
         try:
             detector = mp.solutions.hands.Hands(
                 static_image_mode=False, max_num_hands=2, model_complexity=0,
-                min_detection_confidence=0.5, min_tracking_confidence=0.5
+                min_detection_confidence=0.35, min_tracking_confidence=0.25
             )
             mode_used = "solutions"
         except Exception:
@@ -307,9 +347,9 @@ def hand_worker_loop(state: SharedState):
                     base_options=mp_python.BaseOptions(model_asset_path=model_path),
                     running_mode=mp_vision.RunningMode.IMAGE,
                     num_hands=2,
-                    min_hand_detection_confidence=0.5,
-                    min_hand_presence_confidence=0.5,
-                    min_tracking_confidence=0.5,
+                    min_hand_detection_confidence=0.35,
+                    min_hand_presence_confidence=0.25,
+                    min_tracking_confidence=0.25,
                 )
                 detector = mp_vision.HandLandmarker.create_from_options(opts)
                 mode_used = "tasks"
@@ -320,9 +360,29 @@ def hand_worker_loop(state: SharedState):
         else:
             print("[PocketVR v5.1] hand_landmarker.task not found locally; phone local hands will run automatically.")
 
+    # Optional Google MediaPipe Neural ImageSegmenter (selfie_multiclass_256x256.tflite) on PC!
+    segmenter = None
+    if MP_BACKEND == "tasks":
+        seg_path = find_seg_model_path()
+        if seg_path:
+            try:
+                seg_opts = mp_vision.ImageSegmenterOptions(
+                    base_options=mp_python.BaseOptions(model_asset_path=seg_path),
+                    running_mode=mp_vision.RunningMode.IMAGE,
+                    output_category_mask=False,
+                    output_confidence_masks=True,
+                )
+                segmenter = mp_vision.ImageSegmenter.create_from_options(seg_opts)
+                state.seg_active = True
+                print("[PocketVR v5.5] PC Neural Hand Segmenter: ON (all 5 fingertips pixel-cutout)")
+            except Exception as e:
+                print(f"[PocketVR v5.5] PC Neural Hand Segmenter skipped ({e})")
+                segmenter = None
+
     if detector is None:
         return
 
+    MASK_W, MASK_H = 256, 144
     last_seq = -1
     try:
         while state.running:
@@ -353,15 +413,65 @@ def hand_worker_loop(state: SharedState):
                 for x, y, z in hpts:
                     vals.extend((float(x), float(y), float(z)))
             pkt = struct.pack(f">{len(vals)}f", *vals)
+            mask_bytes = None
+            if segmenter is not None:
+                if len(hands_list) > 0:
+                    try:
+                        seg_res = segmenter.segment(mp_img)
+                        cmasks = seg_res.confidence_masks
+                        if cmasks and len(cmasks) >= 4:
+                            # Class 2 = body-skin (hands, fingers, arms), Class 3 = face-skin fallback
+                            skin_prob = np.maximum(cmasks[2].numpy_view(), cmasks[3].numpy_view() * 0.85)
+                            skin_prob = cv2.resize(skin_prob.astype(np.float32), (MASK_W, MASK_H), interpolation=cv2.INTER_LINEAR)
+                            # Generous landmark + forearm gate so ALL 5 fingertips & wrist are 100% preserved while background skin is excluded
+                            gate = np.zeros((MASK_H, MASK_W), dtype=np.uint8)
+                            for hpts in hands_list:
+                                pts = np.array([[int(x * MASK_W), int(y * MASK_H)] for (x, y, _) in hpts], dtype=np.int32)
+                                palm_sz = max(10.0, float(np.hypot(pts[9][0] - pts[0][0], pts[9][1] - pts[0][1])))
+                                hull = cv2.convexHull(pts)
+                                cv2.fillConvexPoly(gate, hull, 255)
+                                r_tip = max(6, int(palm_sz * 0.34))
+                                for idx_pt in (4, 8, 12, 16, 20, 3, 7, 11, 15, 19):
+                                    cv2.circle(gate, (int(pts[idx_pt][0]), int(pts[idx_pt][1])), r_tip, 255, -1)
+                                ax = float(pts[0][0] - pts[9][0])
+                                ay = float(pts[0][1] - pts[9][1])
+                                al = max(1.0, float(np.hypot(ax, ay)))
+                                ax /= al; ay /= al
+                                p_arm = (int(pts[0][0] + ax * palm_sz * 2.4), int(pts[0][1] + ay * palm_sz * 2.4))
+                                cv2.line(gate, (int(pts[0][0]), int(pts[0][1])), p_arm, 255, max(14, int(palm_sz * 0.95)))
+                            k_dil = max(5, int(MASK_W * 0.045)) | 1
+                            gate = cv2.dilate(gate, np.ones((k_dil, k_dil), np.uint8))
+                            gate_f = cv2.GaussianBlur(gate.astype(np.float32) / 255.0, (9, 9), 0)
+                            alpha = np.clip((skin_prob - 0.28) / 0.42, 0.0, 1.0) * gate_f
+                            alpha = cv2.GaussianBlur(alpha, (3, 3), 0)
+                            mask_u8 = np.flipud(np.clip(alpha * 255.0, 0, 255).astype(np.uint8))
+                            ok_m, enc_m = cv2.imencode(".png", mask_u8)
+                            if ok_m:
+                                mask_bytes = enc_m.tobytes()
+                    except Exception:
+                        mask_bytes = None
+                else:
+                    ok_m, enc_m = cv2.imencode(".png", np.zeros((MASK_H, MASK_W), dtype=np.uint8))
+                    if ok_m:
+                        mask_bytes = enc_m.tobytes()
+
             with state.lock:
                 state.hands_pkt = pkt
                 state.hands_seq += 1
                 state.hands_count = len(hands_list)
+                if mask_bytes is not None:
+                    state.mask_pkt = mask_bytes
+                    state.mask_seq += 1
     finally:
         try:
             detector.close()
         except Exception:
             pass
+        if segmenter is not None:
+            try:
+                segmenter.close()
+            except Exception:
+                pass
 
 
 def handle_phone_mouse(nx: float, ny: float, down: bool, state: SharedState):
@@ -485,6 +595,7 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
     fps_t0 = time.time()
     live_fps = 0.0
     last_sent_hand_seq = -1
+    last_sent_mask_seq = -1
 
     try:
         while state.running:
@@ -579,11 +690,16 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                 hpkt = state.hands_pkt if state.hands_seq != last_sent_hand_seq else None
                 hseq = state.hands_seq
                 hcnt = state.hands_count
+                mpkt = state.mask_pkt if state.mask_seq != last_sent_mask_seq else None
+                mseq = state.mask_seq
 
-            # 1) Send latest PC MediaPipe hands (only ~170 bytes!) if ready
+            # 1) Send latest PC MediaPipe hands (~170B) and Neural Hand Mask (~3KB PNG) if ready
             if hpkt is not None and conn is not None:
                 if send_packet(conn, state, PKT_HANDS, hpkt):
                     last_sent_hand_seq = hseq
+            if mpkt is not None and conn is not None:
+                if send_packet(conn, state, PKT_HANDMASK, mpkt):
+                    last_sent_mask_seq = mseq
 
             # 2) Grab PC Desktop cleanly at 35-45 fps
             if sct and monitor:

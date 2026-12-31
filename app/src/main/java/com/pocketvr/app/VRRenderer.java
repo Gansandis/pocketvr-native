@@ -37,7 +37,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     private long lastScaleT = 0, lastFrameNs = 0;
     public volatile boolean predict = true;
     public volatile int envScene = 0;       // 0 = the camera picture, 1 = a made-up dusk city instead (a virtual room around you)
-    public volatile int skel = 7;           // 0 off, 1 skeleton, 2 glass hand (camera cut-out), 3 glowing outline (camera cut-out), 4 real hand through, 5 glass hand from the model points only (no camera pixels), 6 glowing outline from the model points only
+    public volatile int skel = 4;           // 0 off, 1 skeleton, 2 glass hand (camera cut-out), 3 glowing outline (camera cut-out), 4 real hand through (NvSeg pixel cutout, DEFAULT), 5/6/7 frosted-glass hand from model points
     public volatile float predMs = 0;
     public NvUi ui;
     private int progUi, uiTex = 0;
@@ -857,7 +857,9 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     private float segTr = 3f; private int segLutTex = 0, segLutUse = 0; private NvCam.SegOut segLutFor = null; private int progSeg = 0; private final int[] segTex = new int[2]; private final NvCam.SegOut[] segUp = new NvCam.SegOut[2]; private boolean segDraw = false;
     private final NvWarp sgWarp = new NvWarp(); private final float[] sgNow = new float[42], sgPos = new float[NvWarp.NV * 2], sgMesh = new float[NvWarp.G * NvWarp.G * 6 * 4];
     private final java.nio.FloatBuffer sgBuf = java.nio.ByteBuffer.allocateDirect(NvWarp.G * NvWarp.G * 6 * 4 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
-    private int[] maskFbo = new int[1], maskTex = new int[1], refFbo = new int[1], refTex = new int[1];   // maskTex: the hand shape from the model; refTex: the same, checked against the skin colour of the camera picture
+    private int[] maskFbo = new int[1], maskTex = new int[1], refFbo = new int[1], refTex = new int[1], pcMaskTex = new int[1];
+    private int pcMaskSeq = -1;
+    private boolean pcMaskReady = false;   // maskTex: the hand shape from the model; refTex: the same, checked against the skin colour of the camera picture
     private int maskW = 0, maskH = 0;
     private FloatBuffer triBuf;
     private FloatBuffer quad, lineBuf, ptBuf;
@@ -955,7 +957,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             "   a=max(a*smoothstep(0.28,0.60,sk),core); gl_FragColor=vec4(a,a,a,a)*ha; return; }" +
             "  float m=texture2D(mk,mu).r*0.25+(texture2D(mk,mu+vec2(mpx.x,0.)).r+texture2D(mk,mu-vec2(mpx.x,0.)).r+texture2D(mk,mu+vec2(0.,mpx.y)).r+texture2D(mk,mu-vec2(0.,mpx.y)).r)*0.125" +
             "   +(texture2D(mk,mu+mpx).r+texture2D(mk,mu-mpx).r+texture2D(mk,mu+vec2(mpx.x,-mpx.y)).r+texture2D(mk,mu+vec2(-mpx.x,mpx.y)).r)*0.0625;" +
-            "  float a=smoothstep(0.35,0.65,m); gl_FragColor=vec4(c.rgb*a,a); } else gl_FragColor=c; }");
+            "  float a=smoothstep(0.40,0.64,m); gl_FragColor=vec4(c.rgb*a,a); } else gl_FragColor=c; }");
         progCol = prog(
             "attribute vec2 p; uniform float ps; void main(){ gl_Position=vec4(p,0.,1.); gl_PointSize=ps; }",
             "precision mediump float; uniform vec4 col; uniform float rnd; void main(){ if (rnd>0.5 && length(gl_PointCoord-0.5)>0.5) discard; gl_FragColor=col; }");
@@ -1159,7 +1161,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
                 " gl_FragColor=vec4(cov);\n" +
                 "}\n");
         triBuf = fb(4096);
-        lutTex = 0; maskW = 0; maskFbo[0] = 0; maskTex[0] = 0; refFbo[0] = 0; refTex[0] = 0; pcTex[0] = 0; pcTexSeq = -1;
+        lutTex = 0; maskW = 0; maskFbo[0] = 0; maskTex[0] = 0; refFbo[0] = 0; refTex[0] = 0; pcMaskTex[0] = 0; pcMaskSeq = -1; pcMaskReady = false; pcTex[0] = 0; pcTexSeq = -1;
         progPanel = prog(
             "attribute vec2 p; uniform mat4 mvp; uniform vec2 hs; varying vec2 uv; void main(){ gl_Position=mvp*vec4(p*hs,0.,1.); uv=vec2(p.x*0.5+0.5, 0.5-p.y*0.5); }",
             "precision mediump float; uniform sampler2D tex; uniform float al; varying vec2 uv; void main(){ gl_FragColor=texture2D(tex,uv)*al; }");
@@ -1601,9 +1603,10 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glUniform1i(ul(progCam, "mk"), 1);                // the mask sampler never shares unit 0 with the camera (two sampler types on one unit is an error)
         if (thru) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mode == 2 ? maskTex[0] : refTex[0]);
+            boolean usePcM = (mode == 1 && pcMaskReady && pcMaskTex[0] != 0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mode == 2 ? maskTex[0] : (usePcM ? pcMaskTex[0] : refTex[0]));
             GLES20.glUniform1i(ul(progCam, "mk"), 1);
-            GLES20.glUniform2f(ul(progCam, "mpx"), 1f / maskW, 1f / maskH);
+            GLES20.glUniform2f(ul(progCam, "mpx"), usePcM ? (1f / 256f) : (1f / Math.max(1, maskW)), usePcM ? (1f / 144f) : (1f / Math.max(1, maskH)));
             GLES20.glUniform1f(ul(progCam, "mz"), camScale);
             if (mode == 1) { GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); } else GLES20.glDisable(GLES20.GL_BLEND);
         }
@@ -3310,11 +3313,12 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glScissor(sx0, sy0, Math.max(1, sx1 - sx0), Math.max(1, sy1 - sy0));
         GLES20.glUseProgram(progRing);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, refTex[0]);
+        boolean usePcM = (pcMaskReady && pcMaskTex[0] != 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, usePcM ? pcMaskTex[0] : refTex[0]);
         GLES20.glUniform1i(ul(progRing, "tex"), 0);
-        GLES20.glUniform2f(ul(progRing, "px"), 1f / maskW, 1f / maskH);
+        GLES20.glUniform2f(ul(progRing, "px"), usePcM ? (1f / 256f) : (1f / Math.max(1, maskW)), usePcM ? (1f / 144f) : (1f / Math.max(1, maskH)));
         GLES20.glUniform1f(ul(progRing, "rad"), skel == 7 ? 3.2f : (skel == 6 ? 4.0f : 3.0f));     // v5.3.1: smooth full frosted-glass silhouette
-        GLES20.glUniform1f(ul(progRing, "ha"), handAlpha);
+        GLES20.glUniform1f(ul(progRing, "ha"), skel == 4 ? handAlpha * 0.45f : handAlpha);
         // for the glass look: where each wrist is and which way the hand points (in picture-height units), so the film and the line melt away down the forearm
         float asp = (float) sceneW / Math.max(1, sceneH);
         float[] hu = ringH;
@@ -3584,8 +3588,27 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         predictNow(now);                                    // where the hand is on screen right now (needed first: the outline mask is made before the scene picture)
         try { ilyUpdate(now); } catch (Throwable ignored) { ilyProg = 0f; }
         final boolean hide3 = h3.mode > 0 && h3.hideCam;     // 3D mode: the camera's own outline / skeleton of the hand is not shown, the 3D hand is
-        cam.noCut = hide3 || (skel >= 5 && !tipFix);                                    // ... and the heavy cutting of the hand out of the camera's pixels is not done at all
-        if (skel >= 5 && !hide3) {
+        pcMaskReady = false;
+        if (!hide3 && pcLink != null && pcLink.hasHandMask()) {
+            if (pcMaskTex[0] == 0) {
+                GLES20.glGenTextures(1, pcMaskTex, 0);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pcMaskTex[0]);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            }
+            int mseq = pcLink.getHandMaskSeq();
+            if (mseq != pcMaskSeq) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pcMaskTex[0]);
+                if (pcLink.uploadHandMaskToBoundTex()) pcMaskSeq = mseq;
+            }
+            if (pcMaskSeq >= 0) { pcMaskReady = true; maskReady = true; }
+        }
+        cam.noCut = hide3 || pcMaskReady || (skel >= 5 && !tipFix);                     // 0% phone CPU cutout when PC Neural Hand Mask is active!
+        if (pcMaskReady) {
+            // PC Neural AI Hand Mask ready on GPU: skip local renderMask/drawCamera(2) completely!
+        } else if (skel >= 5 && !hide3) {
             try { renderShapeMask(dispDraw); } catch (Throwable ignored) { maskReady = false; }   // full anatomical hand silhouette (zero skin-colour dropouts, 100% solid 5 fingers + palm)
         } else if (skel >= 2 && skel <= 4 && !hide3) {
             renderMask(dispDraw);
@@ -3652,7 +3675,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         }
         if (!hide3) {
             if (skel == 4 && maskReady) drawCamera(true);
-            if (skel == 1) drawSkeleton(dispDraw); else if (skel == 2 || skel == 3 || skel >= 5) drawOutline(dispDraw);
+            else if (skel == 1) drawSkeleton(dispDraw); else if (skel == 2 || skel == 3 || skel >= 5) drawOutline(dispDraw);
         }
         drawCursor();
         pmark(5);
