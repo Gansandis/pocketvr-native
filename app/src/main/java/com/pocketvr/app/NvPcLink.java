@@ -214,14 +214,14 @@ public final class NvPcLink {
             Bitmap scaled = bmp;
             boolean created = false;
             int w = bmp.getWidth(), h = bmp.getHeight();
-            if (w > 320) {
-                int nw = 320;
+            if (w > 640) {
+                int nw = 640;
                 int nh = Math.max(2, Math.round(h * (nw / (float) w)));
-                scaled = Bitmap.createScaledBitmap(bmp, nw, nh, false);
+                scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true);
                 created = true;
             }
             ByteArrayOutputStream baos = new ByteArrayOutputStream(16384);
-            scaled.compress(Bitmap.CompressFormat.JPEG, 58, baos);
+            scaled.compress(Bitmap.CompressFormat.JPEG, 80, baos);
             if (created) scaled.recycle();
             byte[] jpeg = baos.toByteArray();
             synchronized (txQueueLock) {
@@ -429,7 +429,7 @@ public final class NvPcLink {
                 DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
                 connected = true;
                 status = (hostMode ? "LAN Host เชื่อม " : "PC ") + peerAddr + " แล้ว";
-                sendMeta(960, 540, false, 80f);
+                sendMeta(1280, 720, false, 80f);
 
                 long fpsT0 = System.currentTimeMillis();
                 int fpsCnt = 0;

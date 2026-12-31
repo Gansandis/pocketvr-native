@@ -60,13 +60,13 @@ class SharedState:
         self.cam_frame = None
         self.cam_ts = 0.0
         self.pose_ts = 0.0
-        self.target_w = 960
-        self.target_h = 540
+        self.target_w = 1280
+        self.target_h = 720
         self.fov_deg = 80.0
         self.client_addr = None
         self.connected = False
         self.mode = 1
-        self.jpeg_quality = 70
+        self.jpeg_quality = 85
         self.running = True
         self.discovered_phone_ip = ""
         self.discovered_phone_port = 9876
@@ -238,8 +238,8 @@ def rx_loop(conn: socket.socket, state: SharedState):
                 try:
                     meta = json.loads(payload.decode("utf-8"))
                     with state.lock:
-                        state.target_w = max(480, min(1920, int(meta.get("w", 960))))
-                        state.target_h = max(270, min(1080, int(meta.get("h", 540))))
+                        state.target_w = max(480, min(1920, int(meta.get("w", 1280))))
+                        state.target_h = max(270, min(1080, int(meta.get("h", 720))))
                         state.fov_deg = float(meta.get("fov", 80.0))
                 except Exception:
                     pass
@@ -344,7 +344,9 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                 else:
                     try:
                         c, addr = srv.accept()
+                        c.settimeout(None)
                         c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        c.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
                         conn = c
                         with state.lock:
                             state.connected = True
@@ -377,7 +379,7 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
             if mode == 3 and sct and monitor:
                 raw = np.array(sct.grab(monitor))
                 frame = cv2.cvtColor(raw, cv2.COLOR_BGRA2BGR)
-                frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_LINEAR)
+                frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
             elif mode == 2:
                 frame = np.zeros((h, w, 3), dtype=np.uint8)
                 frame[:, :] = (28, 16, 22)
@@ -385,11 +387,11 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                 if sct and monitor:
                     raw = np.array(sct.grab(monitor))
                     desk = cv2.cvtColor(raw, cv2.COLOR_BGRA2BGR)
-                    desk = cv2.resize(desk, (640, 360), interpolation=cv2.INTER_LINEAR)
+                    desk = cv2.resize(desk, (1280, 720), interpolation=cv2.INTER_AREA)
                     warp_desktop_into_3d(frame, desk, rot, fov)
             else:
                 if cam is not None:
-                    frame = cv2.resize(cam, (w, h), interpolation=cv2.INTER_LINEAR)
+                    frame = cv2.resize(cam, (w, h), interpolation=cv2.INTER_CUBIC)
                     if mp_hands is not None:
                         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                         res = mp_hands.process(rgb)
@@ -403,7 +405,7 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
 
             mode_names = {1: "MR+3D", 2: "VR+Desktop", 3: "Direct Desktop"}
             role_tag = "LAN-Worker" if connect_mode else "PC-Server"
-            cv2.putText(frame, f"{role_tag} [{mode_names.get(mode, '')}] {live_fps:.0f}fps Q={qual}",
+            cv2.putText(frame, f"{role_tag} [{mode_names.get(mode, '')}] {w}x{h} {live_fps:.0f}fps Q={qual}",
                         (16, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (160, 255, 220), 2, cv2.LINE_AA)
 
             ok, enc = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), qual])
@@ -424,7 +426,7 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
 
             if show_preview:
                 prev = cv2.resize(frame, (640, 360))
-                cv2.putText(prev, f"Peer: {addr_str} | Keys: [1]MR [2]VR+Desk [3]Desk [+/-]Qual [Q]Quit",
+                cv2.putText(prev, f"Peer: {addr_str} | [1]MR [2]VR+Desk [3]Desk [R]Res [+/-]Qual [Q]Quit",
                             (10, 348), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (230, 230, 230), 1, cv2.LINE_AA)
                 cv2.imshow("PocketVR PC Worker", prev)
                 k = cv2.waitKey(1) & 0xFF
@@ -437,9 +439,17 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                 elif k == ord('3'):
                     state.mode = 3
                 elif k in (ord('+'), ord('=')):
-                    state.jpeg_quality = min(92, state.jpeg_quality + 5)
+                    state.jpeg_quality = min(95, state.jpeg_quality + 5)
                 elif k == ord('-'):
                     state.jpeg_quality = max(35, state.jpeg_quality - 5)
+                elif k in (ord('r'), ord('R')):
+                    with state.lock:
+                        if state.target_w < 1500:
+                            state.target_w, state.target_h = 1600, 900
+                        elif state.target_w < 1800:
+                            state.target_w, state.target_h = 1920, 1080
+                        else:
+                            state.target_w, state.target_h = 1280, 720
 
             dt = time.time() - t0
             if dt < frame_interval:
