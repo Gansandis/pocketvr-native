@@ -688,34 +688,32 @@ public class NvCam {
             if (camT0 == 0) camT0 = now;
             if (now - camT0 >= 1000) { camFps = camCount * 1000f / (now - camT0); camCount = 0; camT0 = now; }
             NvPcLink pc = pcLink;
-            if (pc != null && pc.active && pc.connected) {
-                if (pc.sendCam && pcSendBusy.compareAndSet(false, true)) {
+            if (pc != null && pc.active && pc.connected && pc.hasPcHands()) {
+                // PC MediaPipe is actively sending 21-point hands: inject them & skip local AI (detBusy is exclusively ours)
+                float[] ph = pc.getPcHands();
+                int nh = (ph != null && ph.length >= 1) ? (int) ph[0] : 0;
+                if (ph != null && ph.length >= 1 + nh * 63) {
+                    resultCapT = now;
+                    result = ph;
+                    if (ph[0] >= 1f) lastSeenHand = now;
+                    detCount++;
+                    if (detT0 == 0) detT0 = now;
+                    if (now - detT0 >= 1000) { detHz = detCount * 1000f / (now - detT0); detCount = 0; detT0 = now; }
+                }
+                if (pc.sendCam && detBusy.compareAndSet(false, true)) {
                     try {
-                        final Bitmap pb = yuvToBitmap(img, this);
+                        Bitmap rawBm = yuvToBitmap(img, this);
+                        final Bitmap pb = rawBm.copy(Bitmap.Config.ARGB_8888, false);
                         ExecutorService ex = detEx;
-                        if (ex != null) {
+                        if (ex != null && pb != null) {
                             ex.execute(() -> {
                                 try { pc.sendCameraBitmap(pb); }
-                                finally { try { pb.recycle(); } catch (Throwable ignored) { } pcSendBusy.set(false); }
+                                finally { try { pb.recycle(); } catch (Throwable ignored) { } detBusy.set(false); }
                             });
-                        } else { try { pb.recycle(); } catch (Throwable ignored) { } pcSendBusy.set(false); }
-                    } catch (Throwable ignored) { pcSendBusy.set(false); }
+                        } else { if (pb != null) try { pb.recycle(); } catch (Throwable ignored) { } detBusy.set(false); }
+                    } catch (Throwable ignored) { detBusy.set(false); }
                 }
-                // If PC MediaPipe is actively sending 21-point hands, inject them directly and skip local AI!
-                if (pc.hasPcHands()) {
-                    float[] ph = pc.getPcHands();
-                    int nh = (ph != null && ph.length >= 1) ? (int) ph[0] : 0;
-                    if (ph != null && ph.length >= 1 + nh * 63) {
-                        resultCapT = now;
-                        result = ph;
-                        if (ph[0] >= 1f) lastSeenHand = now;
-                        detCount++;
-                        if (detT0 == 0) detT0 = now;
-                        if (now - detT0 >= 1000) { detHz = detCount * 1000f / (now - detT0); detCount = 0; detT0 = now; }
-                    }
-                    return;
-                }
-                // Otherwise fall through so phone's local hand tracking keeps ALL menus, games & glass hands 100% working!
+                return;
             }
             if (flowOn) { try { feedFlow(img, now); } catch (Throwable t) { flowOk = false; } } else flowOk = false;
             float[] rr = result;
@@ -730,11 +728,18 @@ public class NvCam {
             long c0 = System.nanoTime();
             final Bitmap bmp = yuvToBitmap(img, this);
             convMs += ((System.nanoTime() - c0) / 1e6f - convMs) * 0.2f;
+            final Bitmap pcCopy = (pc != null && pc.active && pc.connected && pc.sendCam && pcSendBusy.compareAndSet(false, true))
+                    ? bmp.copy(Bitmap.Config.ARGB_8888, false) : null;
             final long ts = now;
             final float arB = (float) bmp.getWidth() / Math.max(1, bmp.getHeight());     // (read now: the hand model recycles the picture)
             ExecutorService ex = detEx;
             if (ex == null) { detBusy.set(false); return; }
             ex.execute(() -> {
+                if (pcCopy != null) {
+                    try { if (pc != null) pc.sendCameraBitmap(pcCopy); }
+                    catch (Throwable ignored) { }
+                    finally { try { pcCopy.recycle(); } catch (Throwable ignored) { } pcSendBusy.set(false); }
+                }
                 try {
                     int want = (handsN >= 2 && !autoDown) ? 2 : 1;
                     if (handsOpened && (openedN != want || openedGpu != handsGpu)) { hands.close(); handsOpened = false; }      // the number of hands (or where it runs) was changed
