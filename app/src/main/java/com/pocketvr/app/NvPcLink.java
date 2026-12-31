@@ -2,9 +2,6 @@ package com.pocketvr.app;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
@@ -473,20 +470,9 @@ public final class NvPcLink {
         discThread.start();
     }
 
-    /** Zero-copy fast blit of latest PC desktop directly onto caller Canvas (no 2MB Bitmap copy/GC!) */
-    public boolean drawLatestDesktop(Canvas cv, RectF dst, Paint p) {
-        synchronized (desktopLock) {
-            if (latestDesktop == null || latestDesktop.isRecycled()) return false;
-            cv.drawBitmap(latestDesktop, null, dst, p);
-            return true;
-        }
-    }
-
     private void netLoop() {
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
-        BitmapFactory.Options deskOpts = new BitmapFactory.Options();
-        deskOpts.inPreferredConfig = Bitmap.Config.RGB_565;
         byte[] rxBuf = new byte[256 * 1024];
 
         while (!stopReq && active) {
@@ -541,7 +527,7 @@ public final class NvPcLink {
                     if (rxBuf.length < len) rxBuf = new byte[Math.max(len, rxBuf.length * 2)];
                     in.readFully(rxBuf, 0, len);
                     if (type == PKT_DESKTOP) {
-                        Bitmap bmp = BitmapFactory.decodeByteArray(rxBuf, 0, len, deskOpts);
+                        Bitmap bmp = BitmapFactory.decodeByteArray(rxBuf, 0, len, opts);
                         if (bmp != null) {
                             long now = System.currentTimeMillis();
                             rxW = bmp.getWidth();

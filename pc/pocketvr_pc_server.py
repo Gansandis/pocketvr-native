@@ -81,9 +81,6 @@ else:
     _user32 = None
 
 
-HAND_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
-
-
 def find_hand_model_path() -> Optional[str]:
     here = Path(__file__).resolve().parent
     cands = [
@@ -92,21 +89,8 @@ def find_hand_model_path() -> Optional[str]:
         Path.cwd() / "app" / "src" / "main" / "assets" / "hand_landmarker.task",
     ]
     for c in cands:
-        if c.is_file() and c.stat().st_size > 100_000:
+        if c.is_file() and c.stat().st_size > 10000:
             return str(c)
-    # Auto-download official MediaPipe hand_landmarker.task once so PC Hand Offload works out of the box!
-    dst = here / "hand_landmarker.task"
-    try:
-        import urllib.request
-        print("[PocketVR] Downloading hand_landmarker.task (~7.5 MB) for PC Hand Offload...")
-        tmp = here / "hand_landmarker.task.part"
-        urllib.request.urlretrieve(HAND_MODEL_URL, str(tmp))
-        if tmp.is_file() and tmp.stat().st_size > 100_000:
-            tmp.replace(dst)
-            print(f"[PocketVR] Saved PC hand model: {dst}")
-            return str(dst)
-    except Exception as e:
-        print(f"[PocketVR] Auto-download hand_landmarker.task failed ({e})")
     return None
 
 
