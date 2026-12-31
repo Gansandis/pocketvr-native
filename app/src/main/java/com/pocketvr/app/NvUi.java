@@ -19,7 +19,7 @@ public class NvUi implements NvContent {
     public interface Flag { boolean get(); }
 
     /** ความทึบของกระจกเมนู/หน้าต่าง 0..255 */
-    public static volatile int glass = 0xF0;
+    public static volatile int glass = 0x8E;
 
     public static class Btn {
         public String emoji = "";
@@ -362,8 +362,7 @@ public class NvUi implements NvContent {
         String t = Tr.t(s);
         float w = Math.min(W * 0.5f, p.measureText(t) + 26 * u);
         RectF r = new RectF(cx - w / 2f, bottom - 30 * u, cx + w / 2f, bottom);
-        NvGlass.fill(cv, p, r, 0xEE0E1426, r.height() / 2);
-        NvGlass.ring(cv, p, r, 0x33FFFFFF, 1f * u, r.height() / 2);
+        NvGlass.panel(cv, p, r, r.height() / 2, u);
         text(s, cx, r.centerY(), 15 * u, NvGlass.TEXT, w - 14 * u);
     }
 
@@ -420,8 +419,7 @@ public class NvUi implements NvContent {
         p.setTextSize(16 * u);
         float w = Math.min(W * 0.5f, p.measureText(nm) + 26 * u);
         RectF tr = new RectF(dockR.right + 8 * u, br.centerY() - 16 * u, dockR.right + 8 * u + w, br.centerY() + 16 * u);
-        NvGlass.fill(cv, p, tr, 0xF00E1426, 16 * u);
-        NvGlass.ring(cv, p, tr, 0x44FFFFFF, 1f * u, 16 * u);
+        NvGlass.panel(cv, p, tr, 16 * u, u);
         text(s, tr.centerX(), tr.centerY(), 16 * u, NvGlass.TEXT, w - 12 * u);
     }
 
@@ -434,19 +432,16 @@ public class NvUi implements NvContent {
             p.setTextSize(20 * u);
             float tw = Math.min(W * 0.8f, p.measureText(Tr.t(toast)) + 44 * u);
             RectF tr = new RectF(W / 2f - tw / 2f, H * 0.05f - 22 * u, W / 2f + tw / 2f, H * 0.05f + 22 * u);
-            NvGlass.fill(cv, p, tr, 0xD0262932, tr.height() / 2);
-            NvGlass.ring(cv, p, tr, 0x55FFFFFF, 1.2f * u, tr.height() / 2);
+            NvGlass.panel(cv, p, tr, tr.height() / 2, u);
             text(toast, W / 2f, H * 0.05f, 20 * u, NvGlass.TEXT, tw - 24 * u);
         }
         // handle bar (grab it with a pinch and move the whole menu)
         float hp = 6 * u;
         RectF hb = new RectF(handle.r.left + hp, handle.r.centerY() - 4.5f * u, handle.r.right - hp, handle.r.centerY() + 4.5f * u);
         NvGlass.fill(cv, p, hb, dragging ? 0xFFFFA24D : (hover == handle ? 0xFFFFFFFF : 0xA6FFFFFF), hb.height() / 2);
-        // dock: a tall dark pill at the left: status on top, big icons below, the microphone at the bottom
-        int ga = Math.min(255, glass + 6);
+        // dock: a tall Liquid Glass pill at the left: status on top, big icons below, the microphone at the bottom
         float dr = Math.min(dockR.width() / 2f, 34 * u);
-        NvGlass.fill(cv, p, dockR, (ga << 24) | 0x0F1628, dr);
-        NvGlass.ring(cv, p, dockR, 0x30FFFFFF, 1.3f * u, dr);
+        NvGlass.panel(cv, p, dockR, dr, u);
         drawStatus(u);
         NvGlass.fill(cv, p, new RectF(dockR.left + 14 * u, statR.bottom + 3.4f * u, dockR.right - 14 * u, statR.bottom + 4.6f * u), 0x30FFFFFF, 1);
         int di = 0;
@@ -468,13 +463,9 @@ public class NvUi implements NvContent {
             di++;
         }
         if (!open) { dockTip(u); return; }
-        // main panel: dark navy
+        // main panel: universal Liquid Glass
         RectF pr = new RectF(pX, pY, pX + pW, pY + pH);
-        p.setShader(new LinearGradient(0, pr.top, 0, pr.bottom, (ga << 24) | 0x16213D, (ga << 24) | 0x0D1528, Shader.TileMode.CLAMP));
-        p.setStyle(Paint.Style.FILL);
-        cv.drawRoundRect(pr, 30 * u, 30 * u, p);
-        p.setShader(null);
-        NvGlass.ring(cv, p, pr, 0x2EFFFFFF, 1.4f * u, 30 * u);
+        NvGlass.panel(cv, p, pr, 30 * u, u);
         NvPanel.grips(cv, p, pr, 30 * u, u);
         // left rail: logo and round category buttons
         RectF logo = new RectF(pX + (railW - 38 * u) / 2f + 4 * u, pY + 18 * u, pX + (railW - 38 * u) / 2f + 4 * u + 38 * u, pY + 18 * u + 38 * u);

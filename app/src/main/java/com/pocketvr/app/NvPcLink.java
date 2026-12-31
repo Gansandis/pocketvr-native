@@ -2,6 +2,9 @@ package com.pocketvr.app;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -45,6 +48,7 @@ public final class NvPcLink {
     private static final byte PKT_OVERLAY = 0x11;
     private static final byte PKT_HANDS = 0x12;
     private static final byte PKT_DESKTOP = 0x13;
+    private static final byte PKT_AUDIO = 0x14;
 
     public volatile boolean active = false;
     public volatile boolean hostMode = false;               // false = connect to PC; true = Phone hosts LAN server for worker to connect & process
@@ -75,6 +79,9 @@ public final class NvPcLink {
 
     private volatile float[] pcHands = null;
     private volatile long pcHandsMs = 0L;
+    private volatile long lastAudioMs = 0L;
+    private AudioTrack audioTrack = null;
+    private final Object audioLock = new Object();
 
     private final Object txQueueLock = new Object();
     private final float[] pendingPose = new float[16];
@@ -546,9 +553,11 @@ public final class NvPcLink {
                                 status = String.format(Locale.US,
                                         "%s %s | %.0f fps | %dx%d | %.0f ms%s",
                                         hostMode ? "LAN Host" : "PC", peerAddr, rxFps, rxW, rxH, pingMs,
-                                        hasPcHands() ? " | PC-Hands" : "");
+                                        (hasPcHands() ? " | Hands" : "") + (hasAudio() ? " | Audio" : ""));
                             }
                         }
+                    } else if (type == PKT_AUDIO && len > 0) {
+                        playAudioPcm(rxBuf, len);
                     } else if (type == PKT_HANDS && len >= 4 && (len % 4) == 0) {
                         int nf = len / 4;
                         if (nf >= 1 && nf <= 130) {
@@ -597,6 +606,7 @@ public final class NvPcLink {
             } finally {
                 connected = false;
                 txOut = null;
+                releaseAudioTrack();
                 closeSocket();
                 if (s != null) try { s.close(); } catch (Throwable ignored) { }
             }
@@ -611,6 +621,54 @@ public final class NvPcLink {
         txOut = null;
         connected = false;
         if (s != null) try { s.close(); } catch (Throwable ignored) { }
+    }
+
+    public boolean hasAudio() {
+        return connected && (System.currentTimeMillis() - lastAudioMs) < 2000L;
+    }
+
+    private void playAudioPcm(byte[] pcm, int len) {
+        synchronized (audioLock) {
+            try {
+                if (audioTrack == null) {
+                    int sr = 44100;
+                    int minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
+                    int bufSize = Math.max(minBuf * 2, 16384);
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    AudioFormat fmt = new AudioFormat.Builder()
+                            .setSampleRate(sr)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .build();
+                    audioTrack = new AudioTrack.Builder()
+                            .setAudioAttributes(attrs)
+                            .setAudioFormat(fmt)
+                            .setBufferSizeInBytes(bufSize)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build();
+                    audioTrack.play();
+                }
+                audioTrack.write(pcm, 0, len, AudioTrack.WRITE_NON_BLOCKING);
+                lastAudioMs = System.currentTimeMillis();
+            } catch (Throwable ignored) {
+                releaseAudioTrack();
+            }
+        }
+    }
+
+    private void releaseAudioTrack() {
+        synchronized (audioLock) {
+            AudioTrack at = audioTrack;
+            audioTrack = null;
+            if (at != null) {
+                try { at.pause(); } catch (Throwable ignored) { }
+                try { at.flush(); } catch (Throwable ignored) { }
+                try { at.release(); } catch (Throwable ignored) { }
+            }
+        }
     }
 
     private void closeServerSocket() {

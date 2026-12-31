@@ -67,6 +67,7 @@ PKT_FRAME = 0x10
 PKT_OVERLAY = 0x11
 PKT_HANDS = 0x12
 PKT_DESKTOP = 0x13
+PKT_AUDIO = 0x14
 
 PC_DISCOVERY_PORT = 9877
 PHONE_HOST_DISCOVERY_PORT = 9878
@@ -123,7 +124,100 @@ class SharedState:
         self.active_conn = None
         self.discovered_phone_ip = ""
         self.discovered_phone_port = 9876
+        self.send_lock = threading.Lock()
+        self.audio_enabled = True
+        self.audio_active = False
         self.running = True
+
+
+def send_packet(conn: socket.socket, state: SharedState, pkt_type: int, payload: bytes) -> bool:
+    try:
+        hdr = struct.pack(">BI", pkt_type, len(payload))
+        with state.send_lock:
+            conn.sendall(hdr + payload)
+        return True
+    except OSError:
+        return False
+
+
+def audio_worker_loop(state: SharedState):
+    if not IS_WIN:
+        print("[PocketVR] PC Audio loopback is currently supported on Windows.")
+        return
+    try:
+        import pyaudiowpatch as pyaudio
+    except Exception:
+        print("[PocketVR] PC Audio: OFF (install with: python -m pip install pyaudiowpatch)")
+        return
+
+    TARGET_RATE = 44100
+    p = None
+    stream = None
+    try:
+        p = pyaudio.PyAudio()
+        loopback = p.get_default_wasapi_loopback()
+        src_rate = int(loopback["defaultSampleRate"])
+        src_ch = max(1, int(loopback["maxInputChannels"]))
+        chunk = max(256, int(src_rate * 0.02))  # ~20ms chunks
+        stream = p.open(
+            format=pyaudio.paInt16,
+            channels=src_ch,
+            rate=src_rate,
+            input=True,
+            input_device_index=loopback["index"],
+            frames_per_buffer=chunk,
+        )
+        state.audio_active = True
+        print(f"[PocketVR] PC Audio: ON ({loopback['name']} | {src_rate}Hz {src_ch}ch -> 44100Hz stereo)")
+
+        while state.running:
+            try:
+                raw = stream.read(chunk, exception_on_overflow=False)
+            except Exception:
+                time.sleep(0.02)
+                continue
+            with state.lock:
+                conn = state.active_conn if (state.connected and state.audio_enabled) else None
+            if conn is None or not raw:
+                continue
+
+            # Convert to 44100Hz 16-bit stereo PCM
+            samples = np.frombuffer(raw, dtype=np.int16)
+            if src_ch == 1:
+                stereo = np.repeat(samples[:, None], 2, axis=1)
+            elif src_ch == 2:
+                stereo = samples.reshape(-1, 2)
+            else:
+                stereo = samples.reshape(-1, src_ch)[:, :2]
+
+            if src_rate != TARGET_RATE and len(stereo) > 1:
+                n_in = len(stereo)
+                n_out = max(1, int(round(n_in * TARGET_RATE / src_rate)))
+                xp = np.linspace(0.0, 1.0, n_in, dtype=np.float32)
+                xnew = np.linspace(0.0, 1.0, n_out, dtype=np.float32)
+                l = np.interp(xnew, xp, stereo[:, 0].astype(np.float32))
+                r = np.interp(xnew, xp, stereo[:, 1].astype(np.float32))
+                out_pcm = np.stack([l, r], axis=1).clip(-32768, 32767).astype(np.int16).tobytes()
+            else:
+                out_pcm = stereo.astype(np.int16).tobytes()
+
+            if not send_packet(conn, state, PKT_AUDIO, out_pcm):
+                time.sleep(0.05)
+    except Exception as e:
+        print(f"[PocketVR] PC Audio error: {e}")
+    finally:
+        state.audio_active = False
+        if stream is not None:
+            try:
+                stream.stop_stream()
+                stream.close()
+            except Exception:
+                pass
+        if p is not None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
 
 
 def recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -369,6 +463,7 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
 
     if MP_BACKEND != "none":
         threading.Thread(target=hand_worker_loop, args=(state,), daemon=True).start()
+    threading.Thread(target=audio_worker_loop, args=(state,), daemon=True).start()
 
     sct = (mss.MSS() if hasattr(mss, "MSS") else mss.mss()) if HAS_MSS else None
     monitor = sct.monitors[1] if sct and len(sct.monitors) > 1 else (sct.monitors[0] if sct else None)
@@ -487,11 +582,8 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
 
             # 1) Send latest PC MediaPipe hands (only ~170 bytes!) if ready
             if hpkt is not None and conn is not None:
-                try:
-                    conn.sendall(struct.pack(">BI", PKT_HANDS, len(hpkt)) + hpkt)
+                if send_packet(conn, state, PKT_HANDS, hpkt):
                     last_sent_hand_seq = hseq
-                except OSError:
-                    pass
 
             # 2) Grab PC Desktop cleanly at 35-45 fps
             if sct and monitor:
@@ -529,10 +621,8 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
             ok, enc = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), qual])
             if ok and conn is not None:
                 data = enc.tobytes()
-                try:
-                    conn.sendall(struct.pack(">BI", pkt_out, len(data)) + data)
-                except OSError as e:
-                    print(f"[PocketVR] Send error ({type(e).__name__}: {e})")
+                if not send_packet(conn, state, pkt_out, data):
+                    print("[PocketVR] Send error (socket closed)")
                     with state.lock:
                         if state.active_conn is conn:
                             state.connected = False
@@ -547,11 +637,12 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
             if show_preview:
                 prev = cv2.resize(frame, (600, 338), interpolation=cv2.INTER_LINEAR)
                 mode_lbl = {1: "3D MR-Desk (60fps Phone)", 2: "VR Grid", 3: "Full Desk"}.get(mode, "")
-                cv2.putText(prev, f"v5.1 [{mode_lbl}] {w}x{h} {live_fps:.0f}fps Q={qual} Hands:{hcnt}",
-                            (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (170, 245, 255), 1, cv2.LINE_AA)
-                cv2.putText(prev, "Keys: [1]MR-Desk [2]VR-Grid [3]Full [R]Res [+/-]Qual [Q]Quit",
-                            (10, 326), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (230, 240, 250), 1, cv2.LINE_AA)
-                cv2.imshow("PocketVR v5.1 Hybrid", prev)
+                aud_lbl = "ON" if (state.audio_active and state.audio_enabled) else ("MUTE" if state.audio_active else "OFF")
+                cv2.putText(prev, f"v5.2 [{mode_lbl}] {w}x{h} {live_fps:.0f}fps Q={qual} Hands:{hcnt} Aud:{aud_lbl}",
+                            (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (170, 245, 255), 1, cv2.LINE_AA)
+                cv2.putText(prev, "Keys: [1]MR-Desk [2]VR-Grid [3]Full [M]Audio [R]Res [+/-]Qual [Q]Quit",
+                            (10, 326), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (230, 240, 250), 1, cv2.LINE_AA)
+                cv2.imshow("PocketVR v5.2 Hybrid", prev)
                 k = cv2.waitKey(1) & 0xFF
                 if k in (ord('q'), 27):
                     break
@@ -561,6 +652,8 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                     state.mode = 2
                 elif k == ord('3'):
                     state.mode = 3
+                elif k in (ord('m'), ord('M')):
+                    state.audio_enabled = not state.audio_enabled
                 elif k in (ord('+'), ord('=')):
                     state.jpeg_quality = min(95, state.jpeg_quality + 5)
                 elif k == ord('-'):

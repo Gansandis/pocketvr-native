@@ -155,16 +155,8 @@ public final class NvPcDesktop implements NvContent {
         cv.save();
         cv.clipPath(clipCard);
 
-        // Frosted Liquid Glass translucent background
-        pBg.setShader(new LinearGradient(0, 0, 0, H,
-                new int[]{0xD01B273B, 0xC4111826, 0xD8152033},
-                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-        cv.drawRect(cardR, pBg);
-        pBg.setShader(null);
-
-        // Top glass sheen highlight
-        pBg.setColor(0x28FFFFFF);
-        cv.drawRect(0, 0, W, BAR_H * 0.55f, pBg);
+        // Unified Liquid Glass translucent frame
+        NvGlass.panel(cv, pBg, cardR, 28f, 1.25f);
 
         // Window traffic-light dots
         pBg.setColor(0xFFF2635F); cv.drawCircle(28, 22, 6.5f, pBg);

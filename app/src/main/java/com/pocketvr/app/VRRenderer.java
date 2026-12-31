@@ -1007,22 +1007,23 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             "  vec3 cFf = vec3(0.60, 0.74, 0.90), cRf = mix(vec3(0.92, 0.97, 1.0), vec3(0.97, 1.0, 1.0), Pf);" +
             "  gl_FragColor = vec4(min(cFf*aFf + cRf*aRf, vec3(aTf)), aTf)*ha; return;" +
             " }" +
-            " if (gl > 3.5) {" +                                              // v3.256: the Meta Quest look: a thin light-blue line on the edge of the hand with a pale core, a thin pink-red copy of it a hair to the upper left (like the colour fringe in the Quest photos), and a faint blue glow outside; no fill; it runs on down the arm and melts away. (This branch comes first so the other styles' extra texture reads are skipped.)
+            " if (gl > 3.5) {" +                                              // v5.2: Reference Frosted-Glass Hand Silhouette: smooth translucent frosted smoke-glass body + inner Fresnel rim + crisp pure-white glowing contour (zero pink/blue fringe) fading softly at the wrist
             "  float mq = s(0.,0.)*0.25 + (s(1.,0.)+s(-1.,0.)+s(0.,1.)+s(0.,-1.))*0.125 + (s(1.,1.)+s(-1.,1.)+s(1.,-1.)+s(-1.,-1.))*0.0625;" +
-            "  vec2 fo = vec2(2.,-1.);" +
-            "  float m2 = tq(fo)*0.4 + (tq(fo+vec2(3.,0.))+tq(fo-vec2(3.,0.))+tq(fo+vec2(0.,3.))+tq(fo-vec2(0.,3.)))*0.15;" +
-            "  float mg = tq(vec2(0.))*0.2 + (tq(vec2(8.,0.))+tq(vec2(-8.,0.))+tq(vec2(0.,8.))+tq(vec2(0.,-8.)))*0.2;" +
+            "  float mw = tq(vec2(0.))*0.20 + (tq(vec2(4.,0.))+tq(vec2(-4.,0.))+tq(vec2(0.,4.))+tq(vec2(0.,-4.)))*0.12 + (tq(vec2(8.,0.))+tq(vec2(-8.,0.))+tq(vec2(0.,8.))+tq(vec2(0.,-8.)))*0.08;" +
             "  vec2 q4 = vec2(uv.x*hs.y, uv.y);" +
-            "  float f4 = hf2(h0, q4); if (hs.z > 1.5) f4 = max(f4, hf2(h1, q4));" +
-            "  float core = 1.0 - smoothstep(0.0, 0.17, abs(mq-0.5));" +
-            "  float fr = (1.0 - smoothstep(0.0, 0.17, abs(m2-0.5)))*0.8;" +
-            "  float ga = 0.18*smoothstep(0.02, 0.5, mg)*(1.0 - smoothstep(0.35, 0.5, mq));" +
-            "  vec3 cb = vec3(0.43,0.72,1.0), cw = vec3(0.90,0.95,1.0), cr = vec3(1.0,0.47,0.53);" +
-            "  vec4 c = vec4(cb*ga, ga);" +
-            "  c = vec4(cr*fr + c.rgb*(1.0-fr), fr + c.a*(1.0-fr));" +
-            "  vec3 lc = mix(cb, cw, core*core*0.7);" +
-            "  c = vec4(lc*core + c.rgb*(1.0-core), core + c.a*(1.0-core));" +
-            "  gl_FragColor = c*f4*ha; return;" +
+            "  float f4 = hf(h0, q4); if (hs.z > 1.5) f4 = max(f4, hf(h1, q4));" +
+            "  float ins = smoothstep(0.40, 0.62, mq);" +
+            "  float fresnel = ins * (1.0 - smoothstep(0.52, 0.96, mw));" +
+            "  float rim = 1.0 - smoothstep(0.02, 0.22, abs(mq - 0.50));" +
+            "  float bloom = 0.26 * smoothstep(0.04, 0.48, mw) * (1.0 - smoothstep(0.36, 0.52, mq));" +
+            "  float dk = 0.24 * (1.0 - smoothstep(0.0, 0.18, abs(mq - 0.28)));" +
+            "  float aFill = ins * 0.26 + fresnel * 0.22;" +
+            "  float aRim = max(rim * 0.92, bloom);" +
+            "  float aTot = clamp(aFill + aRim + dk, 0.0, 1.0);" +
+            "  vec3 colFill = vec3(0.76, 0.80, 0.86);" +
+            "  vec3 colRim = vec3(0.98, 0.99, 1.00);" +
+            "  vec3 rgb = min(colFill * aFill + colRim * aRim, vec3(aTot));" +
+            "  gl_FragColor = vec4(rgb, aTot) * f4 * ha; return;" +
             " }" +
             " float m = s(0.,0.)*0.25 + (s(1.,0.)+s(-1.,0.)+s(0.,1.)+s(0.,-1.))*0.125 + (s(1.,1.)+s(-1.,1.)+s(1.,-1.)+s(-1.,-1.))*0.0625;" +
             " float w = (s(3.,0.)+s(-3.,0.)+s(0.,3.)+s(0.,-3.))*0.25;" +
@@ -1711,9 +1712,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         cv.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
         android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         android.graphics.RectF pill = new android.graphics.RectF(2, 2, BAR_W - 2, BAR_H - 2);
-        int ga = Math.min(255, NvUi.glass + 6);
-        NvGlass.fill(cv, p, pill, (ga << 24) | 0x0F1628, pill.height() / 2f);
-        NvGlass.ring(cv, p, pill, 0x33FFFFFF, 1.8f, pill.height() / 2f);
+        NvGlass.panel(cv, p, pill, pill.height() / 2f, 1.0f);
         float cy = BAR_H / 2f;
         for (int i = 0; i < NBTN; i++) {
             float cx = BAR_X[i], rr = 34f;
