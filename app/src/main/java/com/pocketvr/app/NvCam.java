@@ -704,9 +704,10 @@ public class NvCam {
                 // If PC MediaPipe is actively sending 21-point hands, inject them directly and skip local AI!
                 if (pc.hasPcHands()) {
                     float[] ph = pc.getPcHands();
-                    if (ph != null && ph.length >= 1) {
-                        result = ph;
+                    int nh = (ph != null && ph.length >= 1) ? (int) ph[0] : 0;
+                    if (ph != null && ph.length >= 1 + nh * 63) {
                         resultCapT = now;
+                        result = ph;
                         if (ph[0] >= 1f) lastSeenHand = now;
                         detCount++;
                         if (detT0 == 0) detT0 = now;
@@ -881,7 +882,8 @@ public class NvCam {
     private static Bitmap yuvToBitmap(Image img, NvCam self) {
         int w = img.getWidth(), hh = img.getHeight();
         Image.Plane[] p = img.getPlanes();
-        ByteBuffer yb = p[0].getBuffer(), ub = p[1].getBuffer(), vb = p[2].getBuffer();
+        ByteBuffer yb = p[0].getBuffer().duplicate(), ub = p[1].getBuffer().duplicate(), vb = p[2].getBuffer().duplicate();
+        yb.rewind(); ub.rewind(); vb.rewind();
         int yrs = p[0].getRowStride(), urs = p[1].getRowStride(), ups = p[1].getPixelStride(), vrs = p[2].getRowStride(), vps = p[2].getPixelStride();
         int ow = Math.max(64, Math.min(w, self.detW)), oh = Math.max(36, ow * hh / w);
         int yn = yb.remaining(), un = ub.remaining(), vn = vb.remaining();

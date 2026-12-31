@@ -71,7 +71,8 @@ public final class NvPcDesktop implements NvContent {
 
     @Override
     public boolean takeDirty() {
-        int seq = pcLink != null ? pcLink.getDesktopSeq() : -1;
+        try {
+            int seq = pcLink != null ? pcLink.getDesktopSeq() : -1;
         long now = System.currentTimeMillis();
         if (seq != lastDeskSeq && pcLink != null && pcLink.hasDesktop()) {
             Bitmap d = pcLink.copyLatestDesktop();
@@ -91,6 +92,7 @@ public final class NvPcDesktop implements NvContent {
             dirty = false;
             return true;
         }
+        } catch (Throwable ignored) { }
         return false;
     }
 
