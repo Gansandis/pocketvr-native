@@ -65,6 +65,7 @@ class SharedState:
         self.target_h = 900
         self.fov_deg = 80.0
         self.client_addr = None
+        self.active_conn = None
         self.connected = False
         self.mode = 1
         self.jpeg_quality = 90
@@ -214,8 +215,9 @@ def warp_desktop_into_3d(canvas: np.ndarray, desktop: np.ndarray, rot4: np.ndarr
 
 
 def rx_loop(conn: socket.socket, state: SharedState):
+    err_msg = ""
     try:
-        while state.running and state.connected:
+        while state.running and state.connected and state.active_conn is conn:
             hdr = recv_exact(conn, 5)
             pkt_type = hdr[0]
             pkt_len = struct.unpack(">I", hdr[1:5])[0]
@@ -244,11 +246,14 @@ def rx_loop(conn: socket.socket, state: SharedState):
                         state.fov_deg = float(meta.get("fov", 80.0))
                 except Exception:
                     pass
-    except Exception:
-        pass
+    except Exception as e:
+        err_msg = f"{type(e).__name__}: {e}"
     finally:
         with state.lock:
-            state.connected = False
+            if state.active_conn is conn:
+                state.connected = False
+                if err_msg:
+                    print(f"[PocketVR] Disconnected ({err_msg})")
 
 
 def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: str):
@@ -320,6 +325,7 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                             conn = c
                             with state.lock:
                                 state.connected = True
+                                state.active_conn = c
                                 state.client_addr = f"{host_ip}:{host_port}"
                             print(f"[PocketVR Worker] Connected to Phone LAN Host: {host_ip}:{host_port}")
                             threading.Thread(target=rx_loop, args=(conn, state), daemon=True).start()
@@ -348,9 +354,12 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                         c.settimeout(None)
                         c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                         c.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                        c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262144)
+                        c.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
                         conn = c
                         with state.lock:
                             state.connected = True
+                            state.active_conn = c
                             state.client_addr = addr[0]
                         print(f"[PocketVR PC Server] Phone connected: {addr[0]}")
                         threading.Thread(target=rx_loop, args=(conn, state), daemon=True).start()
@@ -413,9 +422,11 @@ def run_worker(port: int, fps_limit: int, show_preview: bool, connect_target: st
                 data = enc.tobytes()
                 try:
                     conn.sendall(struct.pack(">BI", pkt_out, len(data)) + data)
-                except OSError:
+                except OSError as e:
+                    print(f"[PocketVR] Send error ({type(e).__name__}: {e})")
                     with state.lock:
-                        state.connected = False
+                        if state.active_conn is conn:
+                            state.connected = False
 
             fps_cnt += 1
             now = time.time()

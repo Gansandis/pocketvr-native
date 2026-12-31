@@ -303,7 +303,7 @@ public final class NvPcLink {
                 }
                 out.flush();
             } catch (Throwable t) {
-                closeSocket();
+                if (txOut == out) closeSocket();
             }
         }
     }
@@ -425,7 +425,8 @@ public final class NvPcLink {
                 }
 
                 s.setTcpNoDelay(true);
-                s.setSoTimeout(5000);
+                s.setKeepAlive(true);
+                s.setSoTimeout(8000);
                 sock = s;
                 txOut = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 32768));
                 DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536));
