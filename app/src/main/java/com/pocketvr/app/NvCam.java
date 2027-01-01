@@ -52,6 +52,7 @@ public class NvCam {
     private final AtomicBoolean detBusy = new AtomicBoolean(false);
     private final AtomicBoolean pcSendBusy = new AtomicBoolean(false);
     private Bitmap pcSendBm; private int[] pcSendPix;
+    private float[] lastPcHandsRef = null;
     private volatile boolean running = false;
     private boolean handsOpened = false, handsFailed = false;
 
@@ -693,8 +694,11 @@ public class NvCam {
                 // PC MediaPipe is actively sending 21-point hands: inject them, keep v3.288 30Hz optical flow alive, and reuse pcSendBm (zero GC)
                 float[] ph = pc.getPcHands();
                 int nh = (ph != null && ph.length >= 1) ? (int) ph[0] : 0;
-                if (ph != null && ph.length >= 1 + nh * 63) {
+                if (ph != null && ph != lastPcHandsRef && ph.length >= 1 + nh * 63) {
+                    lastPcHandsRef = ph;
                     resultCapT = now;
+                    resFl = flowNow.clone();
+                    resTip = tipNow.clone();
                     result = ph;
                     if (ph[0] >= 1f) lastSeenHand = now;
                     detCount++;

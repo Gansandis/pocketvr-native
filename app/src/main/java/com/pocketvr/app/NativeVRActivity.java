@@ -854,7 +854,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
     }
 
     // ================= saved settings (kept when the app is closed) =================
-    private static final String[] PK = {"ptMode", "ptGrip", "predict", "detW", "floaty", "glass", "cursorSz", "skel", "hud", "sharpen", "stereo", "lens", "eyeShift", "compass", "depthM", "lagMs", "handsN", "vrFov", "reproj", "camLagMs", "mainHand", "chroma", "handsGpu", "neck4", "flow", "eco", "autoRes", "tips", "pmenu", "lang", "lock", "range", "night", "scene", "anchor2", "menuG", "uiFov", "relShrink", "scrollPose", "barAnchor", "menuG2", "edgeG", "winSizeOld", "winSize", "pinchLatch", "skelV2", "skelV3", "wristPin", "edgeFist", "swayGate", "scrollAuto", "scrollSpd", "skelQ"};
+    private static final String[] PK = {"ptMode", "ptGrip", "predict", "detW", "floaty", "glass", "cursorSz", "skel", "hud", "sharpen", "stereo", "lens", "eyeShift", "compass", "depthM", "lagMs", "handsN", "vrFov", "reproj", "camLagMs", "mainHand", "chroma", "handsGpu", "neck4", "flow", "eco", "autoRes", "tips", "pmenu", "lang", "lock", "range", "night", "scene", "anchor2", "menuG", "uiFov", "relShrink", "scrollPose", "barAnchor", "menuG2", "edgeG", "winSizeOld", "winSize", "pinchLatch", "skelV2", "skelV3", "wristPin", "edgeFist", "swayGate", "scrollAuto", "scrollSpd", "skelQ", "skelV58"};
     private boolean boot3d = false, rigSaved = false;
     /** the learned bone lengths and the switch of the steady skeleton are kept, so the hand is learned once */
     private void saveRig() {
@@ -901,7 +901,7 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
 
     private double[] snapPrefs() {
         return new double[]{rend.pointMode, rend.pointGrip, rend.predict ? 1 : 0, cam.detW, rend.floaty ? 1 : 0, NvUi.glass, rend.cursorSz, rend.skel, hudOn ? 1 : 0,
-                rend.sharpen, rend.stereo ? 1 : 0, rend.lens, rend.eyeShift, compass ? 1 : 0, 3.0, 60, cam.handsN, rend.vrFov, rend.reproj ? 1 : 0, rend.camLagMs, rend.mainHand, rend.chroma, cam.handsGpu ? 1 : 0, rend.neck ? 1 : 0, cam.flowOn ? 1 : 0, eco, rend.autoRes ? 1 : 0, cam.tipsOn ? 1 : 0, rend.palmMenu ? 1 : 0, Tr.thai ? 1 : 0, hands.lockMine ? 1 : 0, hands.maxDistM, cam.night, rend.envScene, rend.curAnchor, rend.menuGest, rend.uiFov, rend.relShrink, rend.scrollPose ? 1 : 0, rend.barAnchor ? 1 : 0, rend.menuGest, rend.edgeGrab, 1.4f, rend.winSize, rend.pinchLatch ? 1 : 0, 1, 1, rend.wristPin ? 1 : 0, 1, rend.swayGate ? 1 : 0, rend.scrollAuto, rend.scrollSpd, 1};
+                rend.sharpen, rend.stereo ? 1 : 0, rend.lens, rend.eyeShift, compass ? 1 : 0, 3.0, 60, cam.handsN, rend.vrFov, rend.reproj ? 1 : 0, rend.camLagMs, rend.mainHand, rend.chroma, cam.handsGpu ? 1 : 0, rend.neck ? 1 : 0, cam.flowOn ? 1 : 0, eco, rend.autoRes ? 1 : 0, cam.tipsOn ? 1 : 0, rend.palmMenu ? 1 : 0, Tr.thai ? 1 : 0, hands.lockMine ? 1 : 0, hands.maxDistM, cam.night, rend.envScene, rend.curAnchor, rend.menuGest, rend.uiFov, rend.relShrink, rend.scrollPose ? 1 : 0, rend.barAnchor ? 1 : 0, rend.menuGest, rend.edgeGrab, 1.4f, rend.winSize, rend.pinchLatch ? 1 : 0, 1, 1, rend.wristPin ? 1 : 0, 1, rend.swayGate ? 1 : 0, rend.scrollAuto, rend.scrollSpd, 1, 1};
     }
 
     private void applyPrefs(double[] v) {
@@ -946,7 +946,8 @@ public class NativeVRActivity extends Activity implements VRRenderer.Host, NvCam
             double[] v = defaults.clone();
             for (int i = 0; i < PK.length; i++) if (sp.contains(PK[i])) v[i] = sp.getFloat(PK[i], (float) v[i]);
             boolean mig = false;
-            if (!sp.contains("skelQ")) v[7] = 7;       // v3.254: the hand drawn from the model points in the Meta Quest style is the new default
+            if (!sp.contains("skelQ")) v[7] = 7;
+            if (!sp.contains("skelV58")) { v[7] = 7; mig = true; }       // v3.254: the hand drawn from the model points in the Meta Quest style is the new default
             if (!sp.contains("edgeFist") && (int) v[41] != 0) v[41] = 1;       // v3.246: grabbing the rim of a window is by fist only; a value saved before means something else
             if (!sp.contains("skelV3")) { int k = (int) v[7]; if (k == 2) v[7] = 5; else if (k == 3) v[7] = 6; mig = true; }       // saved before v3.242: the two camera-pixel outlines become the new ones made from the model points only (v3.240 already wrote "skelV2" without changing the mode, so a new key is used)
             applyPrefs(v);
