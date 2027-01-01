@@ -37,7 +37,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     private long lastScaleT = 0, lastFrameNs = 0;
     public volatile boolean predict = true;
     public volatile int envScene = 0;       // 0 = the camera picture, 1 = a made-up dusk city instead (a virtual room around you)
-    public volatile int skel = 4;           // 0 off, 1 skeleton, 2 glass hand (camera cut-out), 3 glowing outline (camera cut-out), 4 real hand through (NvSeg pixel cutout, DEFAULT), 5/6/7 frosted-glass hand from model points
+    public volatile int skel = 7;           // 0 off, 1 skeleton, 2 glass hand (camera cut-out), 3 glowing outline (camera cut-out), 4 real hand through (NvSeg pixel cutout), 5/6/7 frosted-glass hand (DEFAULT, 60fps)
     public volatile float predMs = 0;
     public NvUi ui;
     private int progUi, uiTex = 0;
@@ -46,7 +46,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     public volatile boolean cinema = false;                // dark room: no camera picture, only the windows marked showInCinema
     public volatile float eyeShift = 0.12f;                // VR split view: how far each eye's picture is moved towards the nose (fixes a doubled picture)
     public volatile float lift = 0f;                      // brightens a dark camera picture (0 = off)
-    public volatile float sharpen = 0.85f;                  // camera picture sharpening 0..1
+    public volatile float sharpen = 0.5f;                  // camera picture sharpening 0..1
     private boolean shown(Win w) { return w.visible && (!cinema || w.showInCinema); }
     private final float[] mP = new float[16], mM = new float[16];
     private float tanH = 0.65f, tanV = 0.37f;           // what the windows are drawn with (the field of view you see)
@@ -1013,23 +1013,23 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             "  vec3 cFf = vec3(0.60, 0.74, 0.90), cRf = mix(vec3(0.92, 0.97, 1.0), vec3(0.97, 1.0, 1.0), Pf);" +
             "  gl_FragColor = vec4(min(cFf*aFf + cRf*aRf, vec3(aTf)), aTf)*ha; return;" +
             " }" +
-            " if (gl > 3.5) {" +                                              // v5.3.1: True Reference 3D Frosted-Glass Hand (matches 1000485140 & 1000486578): rich translucent smoky-glass body + volumetric inner Fresnel gradient + crisp pure-white glowing rim + soft wrist fade
-            "  float mq = s(0.,0.)*0.25 + (s(1.,0.)+s(-1.,0.)+s(0.,1.)+s(0.,-1.))*0.125 + (s(1.,1.)+s(-1.,1.)+s(1.,-1.)+s(-1.,-1.))*0.0625;" +
-            "  float mw = tq(vec2(0.))*0.16 + (tq(vec2(5.,0.))+tq(vec2(-5.,0.))+tq(vec2(0.,5.))+tq(vec2(0.,-5.)))*0.10 + (tq(vec2(10.,0.))+tq(vec2(-10.,0.))+tq(vec2(0.,10.))+tq(vec2(0.,-10.))+tq(vec2(7.,7.))+tq(vec2(-7.,7.))+tq(vec2(7.,-7.))+tq(vec2(-7.,-7.)))*0.055;" +
+            " if (gl > 3.5) {" +                                              // v5.7: Fast 9-tap Smoky-Glass Hand (Ref 1000485140): dark smoked-glass interior + soft inner edge + razor-thin crisp white contour + soft wrist fade
+            "  float c0 = tq(vec2(0.));" +
+            "  float mq = c0*0.36 + (s(1.,0.)+s(-1.,0.)+s(0.,1.)+s(0.,-1.))*0.16;" +
+            "  float mw = c0*0.28 + (tq(vec2(6.,0.))+tq(vec2(-6.,0.))+tq(vec2(0.,6.))+tq(vec2(0.,-6.)))*0.18;" +
             "  vec2 q4 = vec2(uv.x*hs.y, uv.y);" +
             "  float f4 = hf(h0, q4); if (hs.z > 1.5) f4 = max(f4, hf(h1, q4));" +
-            "  float ins = smoothstep(0.32, 0.58, mq);" +
-            "  float fresnel = ins * (1.0 - smoothstep(0.42, 0.96, mw));" +
-            "  float rim = 1.0 - smoothstep(0.02, 0.22, abs(mq - 0.50));" +
-            "  float bloom = 0.24 * smoothstep(0.04, 0.46, mw) * (1.0 - smoothstep(0.34, 0.50, mq));" +
-            "  float dk = 0.22 * (1.0 - smoothstep(0.0, 0.18, abs(mq - 0.28)));" +
-            "  float aBody = ins * 0.48;" +
-            "  float aFres = fresnel * 0.34;" +
-            "  float aRim = max(rim * 0.95, bloom);" +
-            "  float aTot = clamp(aBody + aFres + aRim + dk, 0.0, 1.0);" +
-            "  vec3 colBody = vec3(0.68, 0.72, 0.78);" +
-            "  vec3 colFres = vec3(0.92, 0.96, 1.00);" +
-            "  vec3 colRim = vec3(0.99, 1.00, 1.00);" +
+            "  float ins = smoothstep(0.38, 0.62, mq);" +
+            "  float fresnel = ins * (1.0 - smoothstep(0.45, 0.95, mw));" +
+            "  float rim = 1.0 - smoothstep(0.01, 0.16, abs(mq - 0.50));" +
+            "  float bloom = 0.16 * smoothstep(0.05, 0.45, mw) * (1.0 - smoothstep(0.36, 0.50, mq));" +
+            "  float aBody = ins * 0.40;" +
+            "  float aFres = fresnel * 0.22;" +
+            "  float aRim = max(rim * 0.96, bloom);" +
+            "  float aTot = clamp(aBody + aFres + aRim, 0.0, 1.0);" +
+            "  vec3 colBody = vec3(0.20, 0.24, 0.30);" +
+            "  vec3 colFres = vec3(0.84, 0.89, 0.96);" +
+            "  vec3 colRim = vec3(1.00, 1.00, 1.00);" +
             "  vec3 rgb = min(colBody * aBody + colFres * aFres + colRim * aRim, vec3(aTot));" +
             "  gl_FragColor = vec4(rgb, aTot) * f4 * ha; return;" +
             " }" +
@@ -1240,7 +1240,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
     @Override public void onSurfaceChanged(GL10 gl, int w, int h) { vw = w; vh = h; }
 
     private void makeScene(int iw, int ih) {
-        int w = Math.max(320, Math.round(Math.min(iw, 1920) * Math.max(0.6f, Math.min(1f, sceneScale))) & ~1);
+        int w = Math.max(320, Math.round(Math.min(iw, 1280) * Math.max(0.6f, Math.min(1f, sceneScale))) & ~1);
         int h = Math.max(2, Math.round(w * (float) ih / iw));
         if (sceneTex[0] != 0) { GLES20.glDeleteTextures(1, sceneTex, 0); GLES20.glDeleteFramebuffers(1, fbo, 0); }
         GLES20.glGenTextures(1, sceneTex, 0);
@@ -1632,7 +1632,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
             byte[] lt = cam.lut; long ltT = cam.lutT;
             boolean lo = mode == 2 && lt != null && lt.length == 1024 && System.currentTimeMillis() - ltT < 3000;
             GLES20.glUniform1i(ul(progCam, "lut"), 2);
-            GLES20.glUniform1f(ul(progCam, "geo"), (mode == 2 && skel != 4 && skel != 7 && skel != 2 && skel != 3) ? 1f : 0f);
+            GLES20.glUniform1f(ul(progCam, "geo"), (mode == 2 && skel != 4) ? 1f : 0f);
             GLES20.glUniform1f(ul(progCam, "so"), (mode == 2 && segDraw) ? (segLutUse != 0 ? 2f : 1f) : 0f);
             GLES20.glUniform1i(ul(progCam, "cl"), 3);
             GLES20.glUniform1f(ul(progCam, "tr"), segTr);
@@ -3317,7 +3317,7 @@ public class VRRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFram
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, usePcM ? pcMaskTex[0] : refTex[0]);
         GLES20.glUniform1i(ul(progRing, "tex"), 0);
         GLES20.glUniform2f(ul(progRing, "px"), usePcM ? (1f / 256f) : (1f / Math.max(1, maskW)), usePcM ? (1f / 144f) : (1f / Math.max(1, maskH)));
-        GLES20.glUniform1f(ul(progRing, "rad"), skel == 7 ? 3.2f : (skel == 6 ? 4.0f : 3.0f));     // v5.3.1: smooth full frosted-glass silhouette
+        GLES20.glUniform1f(ul(progRing, "rad"), skel == 7 ? 2.4f : (skel == 6 ? 4.0f : 3.0f));     // v5.6: thin crisp glowing contour like ref 1000485140
         GLES20.glUniform1f(ul(progRing, "ha"), skel == 4 ? handAlpha * 0.45f : handAlpha);
         // for the glass look: where each wrist is and which way the hand points (in picture-height units), so the film and the line melt away down the forearm
         float asp = (float) sceneW / Math.max(1, sceneH);

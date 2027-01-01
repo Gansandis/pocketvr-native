@@ -51,6 +51,7 @@ public class NvCam {
     private ExecutorService detEx;
     private final AtomicBoolean detBusy = new AtomicBoolean(false);
     private final AtomicBoolean pcSendBusy = new AtomicBoolean(false);
+    private Bitmap pcSendBm; private int[] pcSendPix;
     private volatile boolean running = false;
     private boolean handsOpened = false, handsFailed = false;
 
@@ -497,7 +498,7 @@ public class NvCam {
     private volatile boolean openedGpu = true;
     public volatile int handsN = 1;               // how many hands to look for (1 or 2; two is slower)
     private int openedN = 1;
-    public volatile int detW = 416;               // width of the picture given to the hand model (bigger = steadier points, slower conversion)
+    public volatile int detW = 320;               // width of the picture given to the hand model (bigger = steadier points, slower conversion)
     private long lastSeenHand = 0, lastHandT = 0;
     private int[] pxBuf;
     private long camCount = 0, camT0 = 0, detCount = 0, detT0 = 0, lastDet = 0;
@@ -605,7 +606,7 @@ public class NvCam {
                 if (fl != null && fl.length > 0 && ps != null && fl[0] > 0) hFov = (float) (2.0 * Math.atan(ps.getWidth() / (2.0 * fl[0])));
             } catch (Throwable ignored) { }
             StreamConfigurationMap map = cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-            Size prev = pick(map.getOutputSizes(SurfaceTexture.class), 1920, 1080, 0);
+            Size prev = pick(map.getOutputSizes(SurfaceTexture.class), 1280, 720, 0);
             double asp = (double) prev.getWidth() / prev.getHeight();
             Size an = pick(map.getOutputSizes(ImageFormat.YUV_420_888), 640, (int) Math.round(640 / asp), asp);
             if (prev == null || an == null) { lis.onError("no camera size"); return; }
@@ -689,7 +690,7 @@ public class NvCam {
             if (now - camT0 >= 1000) { camFps = camCount * 1000f / (now - camT0); camCount = 0; camT0 = now; }
             NvPcLink pc = pcLink;
             if (pc != null && pc.active && pc.connected && pc.hasPcHands()) {
-                // PC MediaPipe is actively sending 21-point hands: inject them & skip local AI (detBusy is exclusively ours)
+                // PC MediaPipe is actively sending 21-point hands: inject them, keep v3.288 30Hz optical flow alive, and reuse pcSendBm (zero GC)
                 float[] ph = pc.getPcHands();
                 int nh = (ph != null && ph.length >= 1) ? (int) ph[0] : 0;
                 if (ph != null && ph.length >= 1 + nh * 63) {
@@ -700,10 +701,19 @@ public class NvCam {
                     if (detT0 == 0) detT0 = now;
                     if (now - detT0 >= 1000) { detHz = detCount * 1000f / (now - detT0); detCount = 0; detT0 = now; }
                 }
+                if (flowOn) { try { feedFlow(img, now); } catch (Throwable t) { flowOk = false; } } else flowOk = false;
                 if (pc.sendCam && detBusy.compareAndSet(false, true)) {
                     try {
                         Bitmap rawBm = yuvToBitmap(img, this);
-                        final Bitmap pb = rawBm.copy(Bitmap.Config.ARGB_8888, false);
+                        int bw = rawBm.getWidth(), bh = rawBm.getHeight();
+                        if (pcSendBm == null || pcSendBm.getWidth() != bw || pcSendBm.getHeight() != bh) {
+                            if (pcSendBm != null) try { pcSendBm.recycle(); } catch (Throwable ignored) { }
+                            pcSendBm = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                            pcSendPix = new int[bw * bh];
+                        }
+                        rawBm.getPixels(pcSendPix, 0, bw, 0, 0, bw, bh);
+                        pcSendBm.setPixels(pcSendPix, 0, bw, 0, 0, bw, bh);
+                        final Bitmap pb = pcSendBm;
                         ExecutorService ex = detEx;
                         final float[] phSnap = (ph != null && ph.length >= 64 && ph[0] >= 1f) ? ph : null;
                         if (ex != null && pb != null) {
@@ -719,9 +729,9 @@ public class NvCam {
                                     }
                                     pc.sendCameraBitmap(pb);
                                 }
-                                finally { try { pb.recycle(); } catch (Throwable ignored) { } detBusy.set(false); }
+                                finally { detBusy.set(false); }
                             });
-                        } else { if (pb != null) try { pb.recycle(); } catch (Throwable ignored) { } detBusy.set(false); }
+                        } else { detBusy.set(false); }
                     } catch (Throwable ignored) { detBusy.set(false); }
                 }
                 return;

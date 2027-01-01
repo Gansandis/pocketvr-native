@@ -360,9 +360,9 @@ def hand_worker_loop(state: SharedState):
         else:
             print("[PocketVR v5.1] hand_landmarker.task not found locally; phone local hands will run automatically.")
 
-    # Optional Google MediaPipe Neural ImageSegmenter (selfie_multiclass_256x256.tflite) on PC!
+    # Neural ImageSegmenter disabled in v5.6 so HandLandmarker runs at full 15-25 Hz with zero lag
     segmenter = None
-    if MP_BACKEND == "tasks":
+    if False and MP_BACKEND == "tasks":
         seg_path = find_seg_model_path()
         if seg_path:
             try:
